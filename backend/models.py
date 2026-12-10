@@ -231,3 +231,55 @@ class AccountRateLimit(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+class AnonymousUsageRecord(Base):
+    """Persistent daily task usage for anonymous visitors."""
+
+    __tablename__ = "anonymous_usage_records"
+    __table_args__ = (
+        CheckConstraint(
+            "task_count >= 0",
+            name="ck_anonymous_usage_task_count_nonnegative",
+        ),
+        UniqueConstraint(
+            "anonymous_id",
+            "usage_date",
+            name="uq_anonymous_usage_identity_date",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    anonymous_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    usage_date: Mapped[datetime] = mapped_column(Date, nullable=False)
+    task_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
+class AnonymousRefreshSession(Base):
+    """Persist hashed anonymous refresh credentials and their lifecycle."""
+
+    __tablename__ = "anonymous_refresh_sessions"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_anonymous_refresh_token_hash"),
+        Index("ix_anonymous_refresh_session_id", "session_id"),
+        Index("ix_anonymous_refresh_anonymous_id", "anonymous_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    anonymous_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    absolute_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

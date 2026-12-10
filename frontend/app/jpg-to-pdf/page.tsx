@@ -1,8 +1,7 @@
-"use client";
+﻿"use client";
 
 import { reserveBrowserTask } from "@/lib/taskReservation";
-import { getAccountPlan } from "@/lib/auth";
-import { API_URL } from "@/lib/api";
+import { getEffectivePlan } from "@/lib/effectivePlan";
 import { watermarkPdfFile } from "@/lib/pdfWatermark";
 import { useEffect, useRef, useState } from "react";
 
@@ -136,7 +135,7 @@ export default function JpgToPdf() {
 
         let accountPlan;
         try {
-            accountPlan = await getAccountPlan(API_URL);
+            accountPlan = await getEffectivePlan();
         } catch {
             toast.error({ title: "Account limits unavailable", message: "Unable to verify your plan. Please sign in again and retry." });
             return;
@@ -314,7 +313,7 @@ export default function JpgToPdf() {
         setLoading(true);
 
         try {
-            const accountPlan = await getAccountPlan(API_URL);
+            const accountPlan = await getEffectivePlan();
             const maxFileSizeBytes = accountPlan.tools["jpg-to-pdf"].max_file_size_bytes;
 
             const browserFiles = workspaceFiles.map(
@@ -667,7 +666,7 @@ export default function JpgToPdf() {
                                         ? "image"
                                         : "images"}
                                     {totalSizeText
-                                        ? ` � ${totalSizeText}`
+                                        ? ` ï¿½ ${totalSizeText}`
                                         : ""}
                                 </p>
                             </div>
@@ -788,7 +787,7 @@ export default function JpgToPdf() {
 
                                                 <p className="mt-1 text-xs text-gray-500">
                                                     {workspaceFile.extension.toUpperCase()}{" "}
-                                                    �{" "}
+                                                    ï¿½{" "}
                                                     {(
                                                         workspaceFile.size /
                                                         1024 /
@@ -847,7 +846,7 @@ export default function JpgToPdf() {
                                     </p>
 
                                     <p className="mt-1 text-sm font-medium text-gray-900">
-                                        Single PDF � {workspaceFiles.length}{" "}
+                                        Single PDF ï¿½ {workspaceFiles.length}{" "}
                                         {workspaceFiles.length === 1
                                             ? "page"
                                             : "pages"}

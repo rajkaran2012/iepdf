@@ -21,6 +21,8 @@ class ModelMetadataTests(unittest.TestCase):
                 "email_verification_tokens",
                 "admin_plan_audits",
                 "account_rate_limits",
+                "anonymous_usage_records",
+                "anonymous_refresh_sessions",
             },
         )
 

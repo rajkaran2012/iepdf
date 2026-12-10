@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from utils import ensure_directories
+from security.origin_verification import OriginVerificationMiddleware
 
 from routers.merge import router as merge_router
 from routers.split import router as split_router
@@ -24,6 +25,8 @@ ensure_directories()
 
 # ==========================================
 # CORS
+
+app.add_middleware(OriginVerificationMiddleware)
 # ==========================================
 
 app.add_middleware(

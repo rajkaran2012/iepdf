@@ -2,7 +2,7 @@ import os
 import zipfile
 
 from fastapi import APIRouter, File, UploadFile, BackgroundTasks, Depends
-from security.account_access import AccountContext, require_account, enforce_tool_access
+from security.tool_access import VisitorContext, require_tool_access, enforce_tool_access_for_visitor, effective_visitor_tool_limit
 from fastapi.responses import FileResponse
 from pypdf import PdfReader, PdfWriter
 
@@ -29,9 +29,10 @@ def _cleanup_split_file(path: str) -> None:
 async def split_pdf(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
-    account: AccountContext = Depends(require_account),
+    visitor: VisitorContext = Depends(require_tool_access),
 ):
-    await enforce_tool_access(account, "split", [file])
+    limits = effective_visitor_tool_limit(visitor, "split")
+    await enforce_tool_access_for_visitor(visitor, "split", [file])
     await validate_upload(file)
 
     temp_name = unique_filename(file.filename)
@@ -44,7 +45,7 @@ async def split_pdf(
     response_ready = False
 
     try:
-        save_upload_file(file, pdf_path, max_bytes=MAX_FILE_SIZE)
+        save_upload_file(file, pdf_path, max_bytes=limits.max_file_size_bytes)
         reader = PdfReader(pdf_path)
 
         with zipfile.ZipFile(zip_path, "w") as zipf:

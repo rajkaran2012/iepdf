@@ -25,6 +25,7 @@ RATE_LIMITS: dict[str, RateLimit] = {
     "login": RateLimit(requests=10, window_seconds=15 * 60),
     "register": RateLimit(requests=5, window_seconds=60 * 60),
     "verify-email": RateLimit(requests=10, window_seconds=15 * 60),
+    "anonymous-issue": RateLimit(requests=20, window_seconds=60 * 60),
 }
 
 

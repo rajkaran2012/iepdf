@@ -14,11 +14,11 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.errors import FileNotDecryptedError, PdfReadError
 
 from config import MAX_FILE_SIZE, TEMP_FOLDER, OUTPUT_FOLDER
-from security.account_access import (
-    AccountContext,
-    effective_tool_limit,
-    enforce_tool_access,
-    require_account,
+from security.tool_access import (
+    VisitorContext,
+    effective_visitor_tool_limit,
+    enforce_tool_access_for_visitor,
+    require_tool_access,
 )
 from utils import save_upload_file, safe_delete, unique_filename
 
@@ -77,10 +77,10 @@ def validate_pdf_input(path: str) -> PdfReader:
 async def merge_pdf(
     background_tasks: BackgroundTasks,
     files: List[UploadFile] = File(...),
-    account: AccountContext = Depends(require_account),
+    visitor: VisitorContext = Depends(require_tool_access),
 ):
-    limits = effective_tool_limit(account, "merge")
-    await enforce_tool_access(account, "merge", files)
+    limits = effective_visitor_tool_limit(visitor, "merge")
+    await enforce_tool_access_for_visitor(visitor, "merge", files)
 
     os.makedirs(TEMP_FOLDER, exist_ok=True)
     os.makedirs(OUTPUT_FOLDER, exist_ok=True)

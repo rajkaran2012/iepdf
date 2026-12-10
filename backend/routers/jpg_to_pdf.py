@@ -1,4 +1,4 @@
-﻿import os
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 
 from config import MAX_FILE_SIZE, TEMP_FOLDER
-from security.account_access import AccountContext, enforce_tool_access, require_account
+from security.tool_access import VisitorContext, enforce_tool_access_for_visitor, effective_visitor_tool_limit, require_tool_access
 from utils import save_upload_file, validate_upload
 
 router = APIRouter()
@@ -23,9 +23,10 @@ def cleanup_workspace(workspace: str) -> None:
 async def jpg_to_pdf(
     background_tasks: BackgroundTasks,
     files: List[UploadFile] = File(...),
-    account: AccountContext = Depends(require_account),
+    visitor: VisitorContext = Depends(require_tool_access),
 ):
-    await enforce_tool_access(account, "jpg-to-pdf", files)
+    limits = effective_visitor_tool_limit(visitor, "jpg-to-pdf")
+    await enforce_tool_access_for_visitor(visitor, "jpg-to-pdf", files)
 
     if not files:
         raise HTTPException(
@@ -47,7 +48,7 @@ async def jpg_to_pdf(
         for index, file in enumerate(files, start=1):
             temp_path = str(Path(workspace) / f"input_{index}.img")
             temp_files.append(temp_path)
-            save_upload_file(file, temp_path, max_bytes=MAX_FILE_SIZE)
+            save_upload_file(file, temp_path, max_bytes=limits.max_file_size_bytes)
 
             try:
                 with Image.open(temp_path) as source:

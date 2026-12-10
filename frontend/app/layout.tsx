@@ -3,6 +3,7 @@ import "./globals.css";
 
 import Navbar from "@/components/layout/Navbar";
 import ToastProvider from "@/components/notification/ToastProvider";
+import AnonymousTurnstile from "@/components/security/AnonymousTurnstile";
 
 export const metadata: Metadata = {
   title: "iePDF - Free Online PDF Tools",
@@ -22,6 +23,7 @@ export default function RootLayout({
       >
         <ToastProvider>
           <Navbar />
+          <AnonymousTurnstile />
           {children}
         </ToastProvider>
       </body>

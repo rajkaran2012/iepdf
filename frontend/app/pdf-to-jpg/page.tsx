@@ -1,8 +1,7 @@
-"use client";
+﻿"use client";
 
 import { reserveBrowserTask } from "@/lib/taskReservation";
-import { getAccountPlan } from "@/lib/auth";
-import { API_URL } from "@/lib/api";
+import { getEffectivePlan } from "@/lib/effectivePlan";
 import { useRef, useState } from "react";
 
 import { BrowserPdfAnalyzer } from "@/engine/analysis/BrowserPdfAnalyzer";
@@ -34,7 +33,7 @@ export default function PdfToJpg() {
     const processSelectedFile = async (selectedFile: File) => {
         let accountPlan;
         try {
-            accountPlan = await getAccountPlan(API_URL);
+            accountPlan = await getEffectivePlan();
         } catch {
             setWorkspaceFile(null);
             toast.error({ title: "Account limits unavailable", message: "Unable to verify your plan. Please sign in again and retry." });
@@ -154,7 +153,7 @@ export default function PdfToJpg() {
         setLoading(true);
 
         try {
-            const accountPlan = await getAccountPlan(API_URL);
+            const accountPlan = await getEffectivePlan();
             const processor = new PdfToJpgProcessor(accountPlan.watermark_enabled);
 
             await reserveBrowserTask("pdf-to-jpg");
@@ -419,7 +418,7 @@ export default function PdfToJpg() {
                             </p>
 
                             <p className="mt-5 text-xs text-gray-400">
-                                PDF Â· Maximum 15 MiB
+                                PDF Ã‚Â· Maximum 15 MiB
                             </p>
                         </div>
                     </>
@@ -441,7 +440,7 @@ export default function PdfToJpg() {
                                         <p className="mt-1 text-sm text-gray-500">
                                             PDF document
                                             {fileSize
-                                                ? ` Â· ${fileSize}`
+                                                ? ` Ã‚Â· ${fileSize}`
                                                 : ""}
                                         </p>
                                     </div>
@@ -478,7 +477,7 @@ export default function PdfToJpg() {
                                     </p>
 
                                     <p className="mt-1 text-sm font-medium text-gray-900">
-                                        JPG images Â· All PDF pages
+                                        JPG images Ã‚Â· All PDF pages
                                     </p>
                                 </div>
 

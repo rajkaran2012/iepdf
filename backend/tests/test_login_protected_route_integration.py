@@ -107,7 +107,7 @@ class LoginToProtectedRouteTests(unittest.TestCase):
         self.assertTrue(token)
 
         with patch.object(
-            split_router, "enforce_tool_access", new_callable=AsyncMock
+            split_router, "enforce_tool_access_for_visitor", new_callable=AsyncMock
         ) as enforce:
             response = self.client.post(
                 "/split-pdf",
@@ -126,7 +126,7 @@ class LoginToProtectedRouteTests(unittest.TestCase):
         enforce.assert_awaited_once()
 
         with patch.object(
-            split_router, "enforce_tool_access", new_callable=AsyncMock
+            split_router, "enforce_tool_access_for_visitor", new_callable=AsyncMock
         ):
             invalid_response = self.client.post(
                 "/split-pdf",
@@ -163,7 +163,7 @@ class LoginToProtectedRouteTests(unittest.TestCase):
         self.account_session.execute.side_effect = [user_result]
 
         with patch.object(
-            split_router, "enforce_tool_access", new_callable=AsyncMock
+            split_router, "enforce_tool_access_for_visitor", new_callable=AsyncMock
         ) as enforce:
             response = self.client.post(
                 "/split-pdf",

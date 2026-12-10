@@ -26,9 +26,10 @@ def legacy_pdf_test_account(request):
         return
 
     from main import app
-    from security.account_access import require_account
+    from security.account_access import AccountContext, require_account
+    from security.tool_access import require_tool_access
 
-    account = SimpleNamespace(
+    account = AccountContext(
         user=SimpleNamespace(id=999),
         session=MagicMock(),
         plan_id="free",
@@ -39,6 +40,7 @@ def legacy_pdf_test_account(request):
     )
 
     app.dependency_overrides[require_account] = lambda: account
+    app.dependency_overrides[require_tool_access] = lambda: account
     request.node.merge_test_account = account
 
     routers_to_patch = PDF_ROUTERS
@@ -48,7 +50,7 @@ def legacy_pdf_test_account(request):
         )
 
     patches = [
-        patch(f"{router}.enforce_tool_access", new_callable=AsyncMock)
+        patch(f"{router}.enforce_tool_access_for_visitor", new_callable=AsyncMock)
         for router in routers_to_patch
     ]
 
@@ -60,4 +62,5 @@ def legacy_pdf_test_account(request):
     finally:
         for active_patch in reversed(patches):
             active_patch.stop()
+        app.dependency_overrides.pop(require_tool_access, None)
         app.dependency_overrides.pop(require_account, None)

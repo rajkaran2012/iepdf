@@ -1,4 +1,4 @@
-﻿import os
+import os
 import platform
 import shutil
 import tempfile
@@ -17,10 +17,11 @@ from fastapi.responses import FileResponse
 from pdf2image import convert_from_path
 
 from config import MAX_FILE_SIZE, POPPLER_PATH, TEMP_FOLDER
-from security.account_access import (
-    AccountContext,
-    enforce_tool_access,
-    require_account,
+from security.tool_access import (
+    VisitorContext,
+    enforce_tool_access_for_visitor,
+    effective_visitor_tool_limit,
+    require_tool_access,
 )
 from utils import save_upload_file, unique_filename, validate_upload
 
@@ -35,9 +36,10 @@ def cleanup_workspace(workspace: str) -> None:
 async def pdf_to_jpg(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
-    account: AccountContext = Depends(require_account),
+    visitor: VisitorContext = Depends(require_tool_access),
 ):
-    await enforce_tool_access(account, "pdf-to-jpg", [file])
+    limits = effective_visitor_tool_limit(visitor, "pdf-to-jpg")
+    await enforce_tool_access_for_visitor(visitor, "pdf-to-jpg", [file])
     await validate_upload(file)
 
     os.makedirs(TEMP_FOLDER, exist_ok=True)
@@ -49,7 +51,7 @@ async def pdf_to_jpg(
     response_created = False
 
     try:
-        save_upload_file(file, pdf_path, max_bytes=MAX_FILE_SIZE)
+        save_upload_file(file, pdf_path, max_bytes=limits.max_file_size_bytes)
 
         if platform.system() == "Windows":
             images = convert_from_path(pdf_path, poppler_path=POPPLER_PATH)

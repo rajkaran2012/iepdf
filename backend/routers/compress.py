@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 
 from fastapi import APIRouter, UploadFile, File, BackgroundTasks, HTTPException, Depends
-from security.account_access import AccountContext, require_account, enforce_tool_access
+from security.tool_access import VisitorContext, require_tool_access, enforce_tool_access_for_visitor, effective_visitor_tool_limit
 from config import MAX_FILE_SIZE
 from fastapi.responses import FileResponse
 from pypdf import PdfReader
@@ -111,9 +111,10 @@ def cleanup_workspace(path: str) -> None:
 async def compress_pdf(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
-    account: AccountContext = Depends(require_account),
+    visitor: VisitorContext = Depends(require_tool_access),
 ):
-    await enforce_tool_access(account, "compress", [file])
+    limits = effective_visitor_tool_limit(visitor, "compress")
+    await enforce_tool_access_for_visitor(visitor, "compress", [file])
     await validate_upload(file)
 
     if not os.path.isfile(GHOSTSCRIPT_PATH):
@@ -131,7 +132,7 @@ async def compress_pdf(
     output_pdf = os.path.join(workspace, "compressed.pdf")
 
     try:
-        save_upload_file(file, input_pdf, max_bytes=MAX_FILE_SIZE)
+        save_upload_file(file, input_pdf, max_bytes=limits.max_file_size_bytes)
 
         validate_pdf_input(input_pdf)
 

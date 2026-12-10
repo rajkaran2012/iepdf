@@ -1,5 +1,7 @@
 """Account endpoints."""
 
+import ipaddress
+
 from typing import Generator, Literal
 import re
 from datetime import datetime, timezone
@@ -9,24 +11,47 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from database import SessionLocal
 from models import AdminPlanAudit, EmailVerificationToken, Subscription, User
 from security.access_tokens import create_access_token
+from security.anonymous_access import (
+    ANONYMOUS_TOKEN_TTL_SECONDS,
+    create_anonymous_token,
+    decode_anonymous_token,
+    decode_anonymous_refresh_claims,
+)
+from security.anonymous_refresh import create_refresh_session, rotate_refresh_session
+from security.turnstile import verify_turnstile_token
+from security.anonymous_quota import reserve_anonymous_daily_task
 from security.email_sender import EmailDeliveryError, send_verification_email
 from security.email_verification import create_verification_token
 from security.passwords import hash_password, verify_password
 from security.email_verification_service import consume_verification_token
 from security.account_access import AccountContext, require_account, reserve_daily_task
+from security.tool_access import AnonymousContext, effective_visitor_tool_limit, require_tool_access
 from security.admin_access import require_admin
 from security.plan_policy import FREE_POLICY, PAID_POLICY, ToolId, get_tool_limit
 from security.rate_limit import enforce_rate_limit
 
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
+
+
+def _anonymous_client_ip(request: Request) -> str:
+    """Read the client IP supplied by the trusted Render edge."""
+    value = request.headers.get("cf-connecting-ip", "").strip()
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        raise HTTPException(
+            status_code=503,
+            detail="Anonymous access protection is temporarily unavailable.",
+        ) from None
+
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -246,6 +271,83 @@ class ReserveTaskRequest(BaseModel):
     tool_id: Literal["merge", "split", "compress", "pdf-to-jpg", "jpg-to-pdf"]
 
 
+class AnonymousRefreshRequest(BaseModel):
+    """Refresh an anonymous session using its signed refresh credential."""
+    model_config = ConfigDict(extra="forbid")
+    refresh_token: str = Field(min_length=1, max_length=2048)
+
+
+class AnonymousIssueRequest(BaseModel):
+    """Request a new anonymous identity after completing Turnstile."""
+    model_config = ConfigDict(extra="forbid")
+    turnstile_token: str = Field(min_length=1, max_length=4096)
+
+
+def _anonymous_token_response(
+    identity: str,
+    refresh_token: str,
+    refresh_expires_at: datetime,
+) -> dict[str, object]:
+    access_token, stable_identity = create_anonymous_token(identity)
+    refresh_expires_in = max(
+        0,
+        int((refresh_expires_at - datetime.now(timezone.utc)).total_seconds()),
+    )
+    return {
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "token_type": "bearer",
+        "expires_in": ANONYMOUS_TOKEN_TTL_SECONDS,
+        "refresh_expires_in": refresh_expires_in,
+        "plan_id": "free",
+    }
+
+
+@router.post("/anonymous/issue")
+def issue_anonymous_access(
+    payload: AnonymousIssueRequest,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Issue an anonymous identity with a persistent, bounded refresh session."""
+    enforce_rate_limit(
+        session,
+        "anonymous-issue",
+        _anonymous_client_ip(request),
+    )
+    verify_turnstile_token(payload.turnstile_token)
+    _, identity = create_anonymous_token()
+    refresh_token = create_refresh_session(session, identity)
+    refresh_claims = decode_anonymous_refresh_claims(refresh_token)
+    return _anonymous_token_response(
+        identity,
+        refresh_token,
+        refresh_claims["expires_at"],
+    )
+
+
+@router.post("/anonymous/refresh")
+def refresh_anonymous_access(
+    payload: AnonymousRefreshRequest,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Rotate a single-use refresh credential and preserve its original identity."""
+    enforce_rate_limit(
+        session,
+        "anonymous-issue",
+        _anonymous_client_ip(request),
+    )
+    claims = decode_anonymous_refresh_claims(payload.refresh_token)
+    refresh_token = rotate_refresh_session(session, claims)
+    replacement_claims = decode_anonymous_refresh_claims(refresh_token)
+    return _anonymous_token_response(
+        claims["anonymous_id"],
+        refresh_token,
+        replacement_claims["expires_at"],
+    )
+
+
 @router.post("/reserve-task")
 def reserve_browser_task(
     payload: ReserveTaskRequest,
@@ -256,6 +358,44 @@ def reserve_browser_task(
     return {"status": "reserved", "tool_id": payload.tool_id}
 
 
+@router.post("/anonymous/reserve-task")
+def reserve_anonymous_browser_task(
+    payload: ReserveTaskRequest,
+    visitor: AnonymousContext = Depends(require_tool_access),
+) -> dict[str, str]:
+    """Reserve one daily task for an anonymous browser visitor."""
+    if not isinstance(visitor, AnonymousContext):
+        raise HTTPException(status_code=403, detail="This endpoint is reserved for anonymous visitors.")
+    reserve_anonymous_daily_task(visitor.session, visitor.anonymous_id)
+    return {"status": "reserved", "tool_id": payload.tool_id}
+
+
+@router.get("/anonymous/me")
+def get_anonymous_plan(
+    visitor: AnonymousContext = Depends(require_tool_access),
+) -> dict[str, object]:
+    """Return the server-resolved anonymous Free plan and tool limits."""
+    if not isinstance(visitor, AnonymousContext):
+        raise HTTPException(status_code=403, detail="This endpoint is reserved for anonymous visitors.")
+
+    tools: dict[str, dict[str, int]] = {}
+    for tool_id in ("merge", "split", "compress", "pdf-to-jpg", "jpg-to-pdf"):
+        limit = effective_visitor_tool_limit(visitor, tool_id)
+        tools[tool_id] = {
+            "min_files": limit.min_files,
+            "max_files": limit.max_files,
+            "max_file_size_bytes": limit.max_file_size_bytes,
+            "max_total_size_bytes": limit.max_total_size_bytes,
+        }
+
+    return {
+        "plan_id": "free",
+        "daily_task_limit": FREE_POLICY.daily_task_limit,
+        "show_ads": FREE_POLICY.show_ads,
+        "watermark_enabled": FREE_POLICY.watermark_enabled,
+        "priority_eligible": FREE_POLICY.priority_eligible,
+        "tools": tools,
+    }
 logger = logging.getLogger(__name__)
 
 

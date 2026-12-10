@@ -1,8 +1,7 @@
-"use client";
+﻿"use client";
 
 import { reserveBrowserTask } from "@/lib/taskReservation";
-import { getAccountPlan } from "@/lib/auth";
-import { API_URL } from "@/lib/api";
+import { getEffectivePlan } from "@/lib/effectivePlan";
 import { watermarkPdfFile } from "@/lib/pdfWatermark";
 import { useRef, useState } from "react";
 
@@ -260,7 +259,7 @@ const handleRemoveFile = (id: string) => {
         const processor =
             new BrowserMergeProcessor();
 
-        const accountPlan = await getAccountPlan(API_URL);
+        const accountPlan = await getEffectivePlan();
         console.info("[IEPDF_FORENSIC_V3] PROCESS_START|" + performance.now().toFixed(3));
         await reserveBrowserTask("merge");
         const result =
@@ -431,9 +430,9 @@ const processSelectedFiles = async (
 
     let accountPlan;
     try {
-        accountPlan = await getAccountPlan(API_URL);
+        accountPlan = await getEffectivePlan();
     } catch {
-        toast.error({ title: "Account limits unavailable", message: "Unable to verify your plan. Please sign in again and retry." });
+        toast.error({ title: "Plan limits unavailable", message: "Unable to verify your plan. Please try again." });
         return;
     }
     const limits = accountPlan.tools.merge;
@@ -561,10 +560,3 @@ const handleFileChange = async (
     </ToolLayout>
   );
 }
-
-
-
-
-
-
-

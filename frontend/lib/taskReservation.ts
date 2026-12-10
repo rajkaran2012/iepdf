@@ -1,9 +1,10 @@
-/**
+﻿/**
  * Server-authorized daily quota reservation for browser-processed tools.
- * The server derives the account and plan from the bearer token.
+ * The server derives the visitor identity and plan from the bearer token.
  */
 import { API_URL } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
+import { getAnonymousAccessToken } from "@/lib/anonymousAuth";
 
 export class TaskReservationError extends Error {
     constructor(message: string) {
@@ -22,25 +23,45 @@ export type BrowserReservationTool =
 export async function reserveBrowserTask(
     toolId: BrowserReservationTool
 ): Promise<void> {
-    const token = getAccessToken();
+    const accountToken = getAccessToken();
+    let token: string;
+    let endpoint: string;
 
-    if (!token) {
-        throw new TaskReservationError("Sign in with a verified iePDF account before using this tool.");
+    if (accountToken) {
+        token = accountToken;
+        endpoint = "/accounts/reserve-task";
+    } else {
+        try {
+            token = await getAnonymousAccessToken();
+        } catch (error) {
+            throw new TaskReservationError(
+                error instanceof Error
+                    ? error.message
+                    : "Unable to establish your anonymous session. Please try again."
+            );
+        }
+        endpoint = "/accounts/anonymous/reserve-task";
     }
 
     let response: Response;
 
     try {
-        response = await fetch(`${API_URL}/accounts/reserve-task`, {
-            method: "POST",
-            headers: {
-                "Authorization": `Bearer ${token}`,
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ tool_id: toolId }),
-        });
+        response = await fetch(
+            `${API_URL.replace(/\/+$/, "")}${endpoint}`,
+            {
+                method: "POST",
+                headers: {
+                    "Authorization": `Bearer ${token}`,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({ tool_id: toolId }),
+                cache: "no-store",
+            }
+        );
     } catch {
-        throw new TaskReservationError("Unable to verify your daily usage limit. Please try again.");
+        throw new TaskReservationError(
+            "Unable to verify your daily usage limit. Please try again."
+        );
     }
 
     if (!response.ok) {

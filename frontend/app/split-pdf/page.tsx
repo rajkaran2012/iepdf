@@ -2,7 +2,6 @@
 
 import { reserveBrowserTask } from "@/lib/taskReservation";
 import { getEffectivePlan } from "@/lib/effectivePlan";
-import { watermarkPdfFile } from "@/lib/pdfWatermark";
 import { useRef, useState } from "react";
 import { FileText, ShieldCheck, UploadCloud, X } from "lucide-react";
 
@@ -231,9 +230,8 @@ export default function SplitPDF() {
     setLoading(true);
 
     try {
-      const processor = new SplitPdfProcessor();
-
       const accountPlan = await getEffectivePlan();
+      const processor = new SplitPdfProcessor(accountPlan.watermark_enabled);
       await reserveBrowserTask("split");
       const result = await processor.process({
         files: [workspaceFile],
@@ -249,10 +247,7 @@ export default function SplitPDF() {
         return;
       }
 
-      const outputFile = accountPlan.watermark_enabled
-        ? await watermarkPdfFile(result.outputFile)
-        : result.outputFile;
-
+      const outputFile = result.outputFile;
       const url = URL.createObjectURL(outputFile);
       const link = document.createElement("a");
 

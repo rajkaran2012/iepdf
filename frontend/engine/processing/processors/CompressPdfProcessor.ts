@@ -20,6 +20,8 @@
  */
 
 import { API_URL } from "@/lib/api";
+import { getAccessToken } from "@/lib/auth";
+import { getAnonymousAccessToken } from "@/lib/anonymousAuth";
 
 import { BasePdfProcessor } from "./BasePdfProcessor";
 
@@ -56,6 +58,9 @@ export class CompressPdfProcessor extends BasePdfProcessor {
             workspaceFile.file
         );
 
+        const accountToken = getAccessToken();
+        const accessToken = accountToken ?? await getAnonymousAccessToken();
+
         let response: Response;
 
         try {
@@ -65,6 +70,9 @@ export class CompressPdfProcessor extends BasePdfProcessor {
                     `${API_URL}/compress-pdf`,
                     {
                         method: "POST",
+                        headers: {
+                            Authorization: `Bearer ${accessToken}`,
+                        },
                         body: formData
                     }
                 );

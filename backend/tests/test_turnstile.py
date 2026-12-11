@@ -31,6 +31,15 @@ class TurnstileTests(unittest.TestCase):
         verify_turnstile_token("test-token")
 
     @patch("security.turnstile.urlopen")
+    def test_valid_www_production_challenge(self, urlopen):
+        urlopen.return_value = self.response({
+            "success": True,
+            "action": "anonymous_issue",
+            "hostname": "www.iepdf.com",
+        })
+        verify_turnstile_token("test-token")
+
+    @patch("security.turnstile.urlopen")
     def test_rejects_wrong_action(self, urlopen):
         urlopen.return_value = self.response({
             "success": True,

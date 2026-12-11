@@ -33,6 +33,7 @@ def verify_turnstile_token(token: str) -> None:
 
     allowed_hostnames = {
         "iepdf.com",
+        "www.iepdf.com",
         "localhost",
         "127.0.0.1",
     }

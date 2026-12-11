@@ -1,12 +1,17 @@
-import { zipSync, strToU8 } from "fflate";
+import { zipSync } from "fflate";
 import { BrowserPdfLoader } from "@/engine/loaders/BrowserPdfLoader";
 import { BrowserPdfDocument } from "@/engine/pdf/BrowserPdfDocument";
+import { watermarkPdfFile } from "@/lib/pdfWatermark";
 import { BasePdfProcessor } from "./BasePdfProcessor";
 import type { ProcessingContext } from "../ProcessingContext";
 import type { ProcessingResult } from "../results/ProcessingResult";
 
 export class SplitPdfProcessor extends BasePdfProcessor {
     private readonly loader = new BrowserPdfLoader();
+
+    public constructor(private readonly watermarkOutput = false) {
+        super();
+    }
 
     protected override async processCore(
         context: ProcessingContext
@@ -72,9 +77,13 @@ export class SplitPdfProcessor extends BasePdfProcessor {
                         `page_${index + 1}.pdf`
                     );
 
+                const outputPage = this.watermarkOutput
+                    ? await watermarkPdfFile(pageFile)
+                    : pageFile;
+
                 zipEntries[`page_${index + 1}.pdf`] =
                     new Uint8Array(
-                        await pageFile.arrayBuffer()
+                        await outputPage.arrayBuffer()
                     );
             }
 

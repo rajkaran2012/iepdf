@@ -34,6 +34,8 @@ app.add_middleware(
     allow_origins=[
         "https://iepdf-web.vercel.app",
         "https://iepdf-6xzrnq0wd-rajkaran-7531s-projects.vercel.app",
+        "https://iepdf-e51jhpqi2-rajkaran-7531s-projects.vercel.app",
+        "https://iepdf-web-git-fix-server-process-7f6f90-rajkaran-7531s-projects.vercel.app",
         "https://iepdf.vercel.app",
         "https://iepdf.com",
         "https://www.iepdf.com",

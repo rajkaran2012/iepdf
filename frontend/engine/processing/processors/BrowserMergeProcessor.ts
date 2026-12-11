@@ -2,6 +2,7 @@
 import type { PdfFile } from "@embedpdf/models";
 
 import { API_URL } from "@/lib/api";
+import { getToolAccessToken } from "@/lib/toolAccessToken";
 
 import { BasePdfProcessor } from "./BasePdfProcessor";
 
@@ -169,6 +170,9 @@ export class BrowserMergeProcessor extends BasePdfProcessor {
                     `${API_URL}/merge-pdf`,
                     {
                         method: "POST",
+                        headers: {
+                            Authorization: `Bearer ${await getToolAccessToken()}`
+                        },
                         body: formData
                     }
                 );

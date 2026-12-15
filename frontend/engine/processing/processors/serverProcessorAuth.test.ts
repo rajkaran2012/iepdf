@@ -71,8 +71,11 @@ describe("server-backed processor authentication", () => {
         vi.clearAllMocks();
     });
 
-    it("sends the resolved account or anonymous bearer token with compression", async () => {
-        mocks.getToolAccessToken.mockResolvedValue("account-or-anonymous-token");
+    it.each([
+        ["signed-in account", "signed-in-account-token"],
+        ["anonymous session", "anonymous-session-token"],
+    ])("sends the %s bearer token with compression", async (_kind, token) => {
+        mocks.getToolAccessToken.mockResolvedValue(token);
         const responseFile = new File(["%PDF-1.7 compressed"], "compressed.pdf", {
             type: "application/pdf",
         });
@@ -94,13 +97,16 @@ describe("server-backed processor authentication", () => {
             "https://api.example.test/compress-pdf",
         );
         expect(fetchMock.mock.calls[0][1].headers).toEqual({
-            Authorization: "Bearer account-or-anonymous-token",
+            Authorization: `Bearer ${token}`,
         });
         expect(fetchMock.mock.calls[0][1].body).toBeInstanceOf(FormData);
     });
 
-    it("sends the resolved bearer token when browser merge falls back to the server", async () => {
-        mocks.getToolAccessToken.mockResolvedValue("account-or-anonymous-token");
+    it.each([
+        ["signed-in account", "signed-in-account-token"],
+        ["anonymous session", "anonymous-session-token"],
+    ])("sends the %s bearer token when browser merge falls back to the server", async (_kind, token) => {
+        mocks.getToolAccessToken.mockResolvedValue(token);
         mocks.createPdfiumDirectEngine.mockRejectedValue(
             new Error("Simulated PDFium initialization failure"),
         );
@@ -128,7 +134,7 @@ describe("server-backed processor authentication", () => {
             "https://api.example.test/merge-pdf",
         );
         expect(fetchMock.mock.calls[0][1].headers).toEqual({
-            Authorization: "Bearer account-or-anonymous-token",
+            Authorization: `Bearer ${token}`,
         });
         expect(fetchMock.mock.calls[0][1].body).toBeInstanceOf(FormData);
     });

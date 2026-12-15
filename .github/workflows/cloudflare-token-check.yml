@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   verify-token:
-    name: Verify Cloudflare token
+    name: Verify Cloudflare token and Worker read access
     runs-on: ubuntu-latest
     steps:
       - name: Verify token without exposing it
@@ -30,3 +30,27 @@ jobs:
             exit 1
           fi
           echo "Cloudflare API token authentication succeeded."
+
+      - name: Check read access to account Workers scripts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: c2389da7a2ed5e461f0686b7ee7fbff7
+        shell: bash
+        run: |
+          set -euo pipefail
+          response_file="$(mktemp)"
+          status="$(curl --silent --show-error \
+            --output "${response_file}" \
+            --write-out "%{http_code}" \
+            --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            --header "Content-Type: application/json" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts")"
+          if [[ "${status}" != "200" ]] || ! jq -e '.success == true' "${response_file}" >/dev/null; then
+            echo "::error::Workers scripts read check failed (HTTP ${status}). Check token permissions and account scope."
+            jq -r '.errors[]?.message // empty' "${response_file}" || true
+            rm -f "${response_file}"
+            exit 1
+          fi
+          count="$(jq '.result | length' "${response_file}")"
+          echo "Workers scripts read access succeeded. Scripts visible: ${count}."
+          rm -f "${response_file}"

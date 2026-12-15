@@ -132,4 +132,28 @@ describe("server-backed processor authentication", () => {
         });
         expect(fetchMock.mock.calls[0][1].body).toBeInstanceOf(FormData);
     });
+    it("keeps a successful browser merge on the browser without requesting a server token", async () => {
+        const mergedContent = new Uint8Array([37, 80, 68, 70]);
+        const merge = vi.fn().mockReturnValue({
+            toPromise: vi.fn().mockResolvedValue({ content: mergedContent }),
+        });
+        const destroy = vi.fn().mockResolvedValue(undefined);
+        mocks.createPdfiumDirectEngine.mockResolvedValue({ merge, destroy });
+        const fetchMock = vi.fn();
+        vi.stubGlobal("fetch", fetchMock);
+
+        const result = await new TestBrowserMergeProcessor().runCore(
+            context("merge", [
+                workspaceFile("first.pdf"),
+                workspaceFile("second.pdf"),
+            ]),
+        );
+
+        expect(result.success).toBe(true);
+        expect(merge).toHaveBeenCalledOnce();
+        expect(destroy).toHaveBeenCalledOnce();
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(mocks.getToolAccessToken).not.toHaveBeenCalled();
+    });
+
 });

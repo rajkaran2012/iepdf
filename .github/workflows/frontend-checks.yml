@@ -1,0 +1,52 @@
+name: Frontend quality checks
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "frontend/**"
+      - ".github/workflows/frontend-checks.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "frontend/**"
+      - ".github/workflows/frontend-checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint changed authentication processors and tests
+        run: pnpm exec eslint lib/toolAccessToken.ts lib/toolAccessToken.test.ts engine/processing/processors/CompressPdfProcessor.ts engine/processing/processors/BrowserMergeProcessor.ts engine/processing/processors/serverProcessorAuth.test.ts
+
+      - name: Run Vitest
+        run: pnpm test
+
+      - name: Build Next.js application
+        run: pnpm build

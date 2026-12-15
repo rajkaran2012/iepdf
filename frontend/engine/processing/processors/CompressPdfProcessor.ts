@@ -20,6 +20,7 @@
  */
 
 import { API_URL } from "@/lib/api";
+import { getToolAccessToken } from "@/lib/toolAccessToken";
 
 import { BasePdfProcessor } from "./BasePdfProcessor";
 
@@ -65,6 +66,9 @@ export class CompressPdfProcessor extends BasePdfProcessor {
                     `${API_URL}/compress-pdf`,
                     {
                         method: "POST",
+                        headers: {
+                            Authorization: `Bearer ${await getToolAccessToken()}`
+                        },
                         body: formData
                     }
                 );

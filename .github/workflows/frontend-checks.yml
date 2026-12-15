@@ -43,7 +43,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Lint changed authentication processors and tests
-        run: pnpm exec eslint lib/toolAccessToken.ts engine/processing/processors/CompressPdfProcessor.ts engine/processing/processors/BrowserMergeProcessor.ts engine/processing/processors/serverProcessorAuth.test.ts
+        run: pnpm exec eslint lib/toolAccessToken.ts lib/toolAccessToken.test.ts engine/processing/processors/CompressPdfProcessor.ts engine/processing/processors/BrowserMergeProcessor.ts engine/processing/processors/serverProcessorAuth.test.ts
 
       - name: Run Vitest
         run: pnpm test

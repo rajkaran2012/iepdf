@@ -98,3 +98,27 @@ jobs:
           echo "Workers Routes access succeeded. Existing route count: $(jq '.result | length' "${routes}")."
           jq -r '.result[]? | [.pattern, .script] | @tsv' "${routes}"
           rm -f "${routes}"
+
+      - name: Inspect api.iepdf.com DNS record (read-only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ZONE_ID: 06ae98df5bcf266dec57d50a423fd8a2
+        shell: bash
+        run: |
+          set -euo pipefail
+          records="$(mktemp)"
+          status="$(curl --silent --show-error --output "${records}" --write-out "%{http_code}" \
+            --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/zones/${CLOUDFLARE_ZONE_ID}/dns_records?name=api.iepdf.com")"
+          echo "DNS lookup HTTP status: ${status}"
+          if [[ "${status}" != "200" ]] || ! jq -e '.success == true' "${records}" >/dev/null; then
+            echo "::error::Could not read api.iepdf.com DNS record."
+            jq -r '.errors[]? | [.code, .message] | @tsv' "${records}" || true
+            rm -f "${records}"
+            exit 1
+          fi
+          jq -r '.result[]? | "type=\(.type) name=\(.name) content=\(.content) proxied=\(.proxied) ttl=\(.ttl)"' "${records}"
+          if [[ "$(jq '.result | length' "${records}")" == "0" ]]; then
+            echo "No DNS record currently exists for api.iepdf.com."
+          fi
+          rm -f "${records}"

@@ -50,7 +50,7 @@ jobs:
             jq -r '.result[]? | [.hostname, .service, (.enabled|tostring), .zone_name] | @tsv' "${domains}"
           else
             echo "Worker custom domain listing unavailable (HTTP ${status}); no changes made."
-            jq -r '.errors[]?.message // empty' "${domains" || true
+            jq -r '.errors[]?.message // empty' "${domains}" || true
           fi
           rm -f "${domains}"
 
@@ -90,7 +90,7 @@ jobs:
           echo "Cloudflare Workers Routes API HTTP status: ${status}"
           if [[ "${status}" != "200" ]] || ! jq -e '.success == true' "${routes}" >/dev/null; then
             echo "::error::Cloudflare rejected the Workers Routes API request."
-            jq -r '.errors[]? | "Cloudflare error code: (.code); message: (.message)"' "${routes}" || true
+            jq -r '.errors[]? | [.code, .message] | @tsv' "${routes}" || true
             rm -f "${routes}"
             exit 1
           fi

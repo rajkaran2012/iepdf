@@ -8,10 +8,10 @@ permissions:
 
 jobs:
   inspect-cloudflare:
-    name: Inspect iePDF Worker configuration (read-only)
+    name: Verify Worker and zone route access (read-only)
     runs-on: ubuntu-latest
     steps:
-      - name: Verify token and inspect Worker resources
+      - name: Verify account token and inspect Worker resources
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: c2389da7a2ed5e461f0686b7ee7fbff7
@@ -22,7 +22,7 @@ jobs:
             --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
             https://api.cloudflare.com/client/v4/user/tokens/verify)"
           jq -e '.success == true' >/dev/null <<< "${auth}"
-          echo "Token authentication: OK"
+          echo "Account token authentication: OK"
 
           scripts="$(mktemp)"
           status="$(curl --silent --show-error --output "${scripts}" --write-out "%{http_code}" \
@@ -33,12 +33,11 @@ jobs:
             jq -r '.errors[]?.message // empty' "${scripts}" || true
             exit 1
           fi
-          echo "Worker scripts visible:"
-          jq -r '.result[]?.id' "${scripts}"
           if jq -e '.result | any(.id == "iepdf-origin-proxy")' "${scripts}" >/dev/null; then
             echo "iepdf-origin-proxy script: FOUND"
           else
-            echo "iepdf-origin-proxy script: NOT FOUND"
+            echo "::error::iepdf-origin-proxy script was not found."
+            exit 1
           fi
           rm -f "${scripts}"
 
@@ -54,3 +53,34 @@ jobs:
             jq -r '.errors[]?.message // empty' "${domains}" || true
           fi
           rm -f "${domains}"
+
+      - name: Verify zone-scoped Workers Routes permission (read-only)
+        env:
+          CLOUDFLARE_ROUTE_API_TOKEN: ${{ secrets.CLOUDFLARE_ROUTE_API_TOKEN }}
+          CLOUDFLARE_ZONE_ID: 06ae98df5bcf266dec57d50a423fd8a2
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLOUDFLARE_ROUTE_API_TOKEN}" ]]; then
+            echo "::error::CLOUDFLARE_ROUTE_API_TOKEN repository secret is missing."
+            exit 1
+          fi
+          auth="$(curl --silent --show-error --fail \
+            --header "Authorization: Bearer ${CLOUDFLARE_ROUTE_API_TOKEN}" \
+            https://api.cloudflare.com/client/v4/user/tokens/verify)"
+          jq -e '.success == true' >/dev/null <<< "${auth}"
+          echo "Route token authentication: OK"
+
+          routes="$(mktemp)"
+          status="$(curl --silent --show-error --output "${routes}" --write-out "%{http_code}" \
+            --header "Authorization: Bearer ${CLOUDFLARE_ROUTE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/zones/${CLOUDFLARE_ZONE_ID}/workers/routes")"
+          if [[ "${status}" != "200" ]] || ! jq -e '.success == true' "${routes}" >/dev/null; then
+            echo "::error::Zone Workers Routes read check failed (HTTP ${status}). Verify the token's iepdf.com scope and Workers Routes Edit permission."
+            jq -r '.errors[]?.message // empty' "${routes}" || true
+            rm -f "${routes}"
+            exit 1
+          fi
+          echo "Workers Routes access succeeded. Existing route count: $(jq '.result | length' "${routes}")."
+          jq -r '.result[]? | [.pattern, .script] | @tsv' "${routes}"
+          rm -f "${routes}"

@@ -58,6 +58,7 @@ jobs:
         env:
           CLOUDFLARE_ROUTE_API_TOKEN: ${{ secrets.CLOUDFLARE_ROUTE_API_TOKEN }}
           CLOUDFLARE_ZONE_ID: 06ae98df5bcf266dec57d50a423fd8a2
+          CLOUDFLARE_ACCOUNT_ID: c2389da7a2ed5e461f0686b7ee7fbff7
           EXPECTED_ROUTE_TOKEN_ID: 49e15cb748810c3d0a55a88c92a74542
         shell: bash
         run: |
@@ -68,7 +69,7 @@ jobs:
           fi
           auth="$(curl --silent --show-error --fail \
             --header "Authorization: Bearer ${CLOUDFLARE_ROUTE_API_TOKEN}" \
-            https://api.cloudflare.com/client/v4/user/tokens/verify)"
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/tokens/verify)"
           jq -e '.success == true' >/dev/null <<< "${auth}"
           actual_token_id="$(jq -r '.result.id // empty' <<< "${auth}")"
           if [[ -z "${actual_token_id}" ]]; then

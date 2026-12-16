@@ -54,10 +54,11 @@ jobs:
           fi
           rm -f "${domains}"
 
-      - name: Verify zone-scoped Workers Routes permission (read-only)
+      - name: Verify zone-scoped Workers Routes permission and token identity (read-only)
         env:
           CLOUDFLARE_ROUTE_API_TOKEN: ${{ secrets.CLOUDFLARE_ROUTE_API_TOKEN }}
           CLOUDFLARE_ZONE_ID: 06ae98df5bcf266dec57d50a423fd8a2
+          EXPECTED_ROUTE_TOKEN_ID: 49e15cb748810c3d0a55a88c92a74542
         shell: bash
         run: |
           set -euo pipefail
@@ -69,14 +70,25 @@ jobs:
             --header "Authorization: Bearer ${CLOUDFLARE_ROUTE_API_TOKEN}" \
             https://api.cloudflare.com/client/v4/user/tokens/verify)"
           jq -e '.success == true' >/dev/null <<< "${auth}"
+          actual_token_id="$(jq -r '.result.id // empty' <<< "${auth}")"
+          if [[ -z "${actual_token_id}" ]]; then
+            echo "::error::Cloudflare did not return a token ID; cannot verify secret identity."
+            exit 1
+          fi
           echo "Route token authentication: OK"
+          echo "GitHub route secret token ID: ${actual_token_id}"
+          if [[ "${actual_token_id}" != "${EXPECTED_ROUTE_TOKEN_ID}" ]]; then
+            echo "::error::GitHub route secret does not match iePDF-Worker-Route-Management."
+            exit 1
+          fi
+          echo "Route token identity: MATCHED iePDF-Worker-Route-Management"
 
           routes="$(mktemp)"
           status="$(curl --silent --show-error --output "${routes}" --write-out "%{http_code}" \
             --header "Authorization: Bearer ${CLOUDFLARE_ROUTE_API_TOKEN}" \
             "https://api.cloudflare.com/client/v4/zones/${CLOUDFLARE_ZONE_ID}/workers/routes")"
           if [[ "${status}" != "200" ]] || ! jq -e '.success == true' "${routes}" >/dev/null; then
-            echo "::error::Zone Workers Routes read check failed (HTTP ${status}). Verify the token's iepdf.com scope and Workers Routes Edit permission."
+            echo "::error::Zone Workers Routes read check failed (HTTP ${status}). Verify the token's iepdf.com scope and Workers Routes permission."
             jq -r '.errors[]?.message // empty' "${routes}" || true
             rm -f "${routes}"
             exit 1

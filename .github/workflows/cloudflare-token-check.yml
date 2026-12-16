@@ -69,7 +69,7 @@ jobs:
           fi
           auth="$(curl --silent --show-error --fail \
             --header "Authorization: Bearer ${CLOUDFLARE_ROUTE_API_TOKEN}" \
-            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/tokens/verify)"
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/tokens/verify")
           jq -e '.success == true' >/dev/null <<< "${auth}"
           actual_token_id="$(jq -r '.result.id // empty' <<< "${auth}")"
           if [[ -z "${actual_token_id}" ]]; then

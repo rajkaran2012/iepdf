@@ -50,7 +50,7 @@ jobs:
             jq -r '.result[]? | [.hostname, .service, (.enabled|tostring), .zone_name] | @tsv' "${domains}"
           else
             echo "Worker custom domain listing unavailable (HTTP ${status}); no changes made."
-            jq -r '.errors[]?.message // empty' "${domains}" || true
+            jq -r '.errors[]?.message // empty' "${domains" || true
           fi
           rm -f "${domains}"
 
@@ -87,9 +87,10 @@ jobs:
           status="$(curl --silent --show-error --output "${routes}" --write-out "%{http_code}" \
             --header "Authorization: Bearer ${CLOUDFLARE_ROUTE_API_TOKEN}" \
             "https://api.cloudflare.com/client/v4/zones/${CLOUDFLARE_ZONE_ID}/workers/routes")"
+          echo "Cloudflare Workers Routes API HTTP status: ${status}"
           if [[ "${status}" != "200" ]] || ! jq -e '.success == true' "${routes}" >/dev/null; then
-            echo "::error::Zone Workers Routes read check failed (HTTP ${status}). Verify the token's iepdf.com scope and Workers Routes permission."
-            jq -r '.errors[]?.message // empty' "${routes}" || true
+            echo "::error::Cloudflare rejected the Workers Routes API request."
+            jq -r '.errors[]? | "Cloudflare error code: (.code); message: (.message)"' "${routes}" || true
             rm -f "${routes}"
             exit 1
           fi

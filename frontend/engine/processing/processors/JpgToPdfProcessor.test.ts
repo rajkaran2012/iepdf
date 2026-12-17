@@ -73,7 +73,7 @@ describe("JpgToPdfProcessor", () => {
     it("returns a clear failure when no eligible images are supplied", async () => {
         const gif = new File(["GIF89a"], "skipped.gif", {
             type: "image/gif",
-        };
+        });
         const skipped = {
             ...workspaceFile(gif),
             skipped: true,

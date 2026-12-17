@@ -6,22 +6,20 @@ import { XrefDetector } from "../detectors/xrefDetector";
 import { TrailerDetector } from "../detectors/trailerDetector";
 
 /**
- * Build a compact linearized-PDF-shaped fixture.
- *
- * The first-page XRef table is at byte 116. Its trailer contains /Root and a
- * /Prev pointer to the later main XRef section. The final startxref points
- * back to the first-page XRef table, matching the layout that exposed the
- * lexical /Prev false positive in production.
+ * A compact linearized-PDF fixture: the first-page XRef table is at byte 116,
+ * its trailer carries /Root and /Prev, and the later main XRef section is
+ * referenced by /Prev. The final startxref points to the first-page XRef.
  */
 function createLinearizedPdfShape(includeRoot = true): File {
     const firstXrefOffset = 116;
+    const object55 = "%PDF-1.4\n55 0 obj\n<< /Linearized 1 >>\nendobj\n";
+    const catalog = "56 0 obj\n<< /Type /Catalog /Pages 57 0 R >>\nendobj\n";
+    const prefixRaw = object55 + catalog;
+    const prefix = prefixRaw.padEnd(firstXrefOffset - 1, " ") + "\n";
+    const object55Offset = prefixRaw.indexOf("55 0 obj");
+    const catalogOffset = prefixRaw.indexOf("56 0 obj");
+
     let previousOffset = 0;
-
-    const prefix = "%PDF-1.4\n55 0 obj\n<< /Linearized 1 >>\nendobj\n".padEnd(
-        firstXrefOffset - 1,
-        " ",
-    ) + "\n";
-
     let firstRevision = "";
 
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -29,8 +27,8 @@ function createLinearizedPdfShape(includeRoot = true): File {
         firstRevision = [
             "xref",
             "55 2",
-            "0000000009 00000 n",
-            "0000000000 00000 f",
+            `${String(object55Offset).padStart(10, "0")} 00000 n`,
+            `${String(catalogOffset).padStart(10, "0")} 00000 n`,
             "trailer",
             `<< /Size 57${rootEntry} /Prev ${previousOffset} >>`,
             "startxref",
@@ -39,8 +37,7 @@ function createLinearizedPdfShape(includeRoot = true): File {
             "",
         ].join("\n");
 
-        const nextOffset = firstXrefOffset + firstRevision.length +
-            "56 0 obj\n<< /Type /Catalog /Pages 57 0 R >>\nendobj\n".length;
+        const nextOffset = firstXrefOffset + firstRevision.length;
         if (nextOffset === previousOffset) break;
         previousOffset = nextOffset;
     }
@@ -49,8 +46,8 @@ function createLinearizedPdfShape(includeRoot = true): File {
     firstRevision = [
         "xref",
         "55 2",
-        "0000000009 00000 n",
-        "0000000000 00000 f",
+        `${String(object55Offset).padStart(10, "0")} 00000 n`,
+        `${String(catalogOffset).padStart(10, "0")} 00000 n`,
         "trailer",
         `<< /Size 57${rootEntry} /Prev ${previousOffset} >>`,
         "startxref",
@@ -59,7 +56,6 @@ function createLinearizedPdfShape(includeRoot = true): File {
         "",
     ].join("\n");
 
-    const catalog = "56 0 obj\n<< /Type /Catalog /Pages 57 0 R >>\nendobj\n";
     const mainXref = [
         "xref",
         "0 1",
@@ -73,7 +69,7 @@ function createLinearizedPdfShape(includeRoot = true): File {
     ].join("\n");
 
     return new File(
-        [prefix, firstRevision, catalog, mainXref],
+        [prefix, firstRevision, mainXref],
         "linearized-pdf-regression.pdf",
         { type: "application/pdf" },
     );

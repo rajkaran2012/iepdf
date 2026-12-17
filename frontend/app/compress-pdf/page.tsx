@@ -464,7 +464,7 @@ export default function CompressPDF() {
                 </p>
 
                 <p className="mt-1 text-xs text-slate-500">
-                  Drag and drop anywhere in this workspace Â· Max 15 MB
+                  Drag and drop anywhere in this workspace · Max 15 MB
                 </p>
 
                 <button
@@ -516,7 +516,7 @@ export default function CompressPDF() {
                       {fileSizeMb
                         ? `${fileSizeMb} MB`
                         : "PDF file"}{" "}
-                      Â·{" "}
+                      ·{" "}
                       {passwordRequired
                         ? "Password required"
                         : "Ready"}
@@ -579,7 +579,7 @@ export default function CompressPDF() {
                 <p className="mt-1 truncate text-sm font-semibold text-slate-900">
                   {workspaceFile
                     ? "1 PDF"
-                    : "â€”"}
+                    : "—"}
                 </p>
               </div>
 
@@ -590,7 +590,7 @@ export default function CompressPDF() {
 
                 <p className="mt-1 text-sm font-semibold text-slate-900">
                   {loading
-                    ? "Compressingâ€¦"
+                    ? "Compressing…"
                     : passwordRequired
                       ? "Password required"
                       : workspaceFile
@@ -639,7 +639,7 @@ export default function CompressPDF() {
                     className="mt-2 w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-primary-dark disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none"
                   >
                     {unlocking
-                      ? "Unlockingâ€¦"
+                      ? "Unlocking…"
                       : "Unlock & Compress"}
                   </button>
                 </div>
@@ -652,7 +652,7 @@ export default function CompressPDF() {
                     className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-primary-dark disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none"
                   >
                     {loading
-                      ? "Compressingâ€¦"
+                      ? "Compressing…"
                       : "Compress PDF"}
                   </button>
                 )

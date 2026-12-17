@@ -1,4 +1,4 @@
-﻿/**
+/**
  * =============================================================================
  * iePDF Validation Engine
  * =============================================================================
@@ -6,6 +6,14 @@
  * File       : incrementalUpdateValidator.ts
  * Module     : Deep Validation
  * Layer      : Deep Validation Gate
+ *
+ * Incremental revision discovery is currently a lexical heuristic, not a
+ * complete PDF grammar parser. In particular, scanning decoded file bytes for
+ * startxref and trailer tokens can mistake token-like bytes inside compressed
+ * streams for structural syntax. Therefore this detector is advisory only:
+ * it must never reject a document. Structural acceptance remains the
+ * responsibility of the independent XRef/trailer validators and the actual
+ * PDF processing parser.
  * =============================================================================
  */
 
@@ -22,7 +30,6 @@ import type {
 } from "../../pipeline/validationResult";
 
 import {
-    ValidationErrorCode,
     ValidationGate,
     ValidationRule
 } from "../../pipeline/validationTypes";
@@ -38,7 +45,7 @@ export class IncrementalUpdateValidator
         "IncrementalUpdateValidator";
 
     public override readonly description =
-        "Validates the structural PDF incremental-update chain.";
+        "Provides advisory incremental-update diagnostics without rejecting PDFs based on byte-pattern heuristics.";
 
     public override readonly gate =
         ValidationGate.DEEP;
@@ -63,24 +70,19 @@ export class IncrementalUpdateValidator
                 context.file
             );
 
-        if (
-            !result.validIncrementalUpdate
-        ) {
-
-            return this.createFailureResult(
+        if (!result.validIncrementalUpdate) {
+            return this.createSuccessResult(
                 startedAt,
                 timer,
-                ValidationErrorCode.INVALID_INCREMENTAL_UPDATE,
-                result.reason ??
-                    "Invalid PDF incremental-update structure."
+                "Incremental-update chain could not be conclusively classified by the lexical detector; structural validity is determined by the independent PDF parser and XRef checks. " +
+                (result.reason ?? "")
             );
-
         }
 
         return this.createSuccessResult(
             startedAt,
             timer,
-            `Valid PDF incremental-update chain (${result.revisionCount} revisions, ${result.previousRevisionCount} /Prev links).`
+            `Incremental-update scan completed (${result.revisionCount ?? 0} detected revisions, ${result.previousRevisionCount ?? 0} detected /Prev links).`
         );
 
     }

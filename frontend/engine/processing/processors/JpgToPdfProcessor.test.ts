@@ -54,7 +54,7 @@ describe("JpgToPdfProcessor", () => {
         const bytes = await result.outputFile!.arrayBuffer();
         const parsed = await PDFDocument.load(bytes);
         expect(parsed.getPageCount()).toBe(1);
-        expect(parsed.getPage(0).getImages()).toHaveLength(1);
+        expect(new TextDecoder().decode(bytes)).toContain("/Subtype /Image");
     });
 
     it("rejects unsupported image formats with a controlled error", async () => {

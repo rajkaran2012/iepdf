@@ -7,6 +7,11 @@ const mocks = vi.hoisted(() => ({
     closeDocument: vi.fn(),
     encode: vi.fn(),
     zipSync: vi.fn(),
+    pdfJsGetDocument: vi.fn(),
+    pdfJsGetPage: vi.fn(),
+    pdfJsDestroy: vi.fn(),
+    pdfJsPageRender: vi.fn(),
+    pdfJsPageCleanup: vi.fn(),
 }));
 
 vi.mock("@/engine/rendering/PdfiumPageRenderer", () => ({
@@ -26,6 +31,11 @@ vi.mock("@/engine/rendering/JpegEncoder", () => ({
 
 vi.mock("fflate", () => ({
     zipSync: mocks.zipSync,
+}));
+
+vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
+    getDocument: mocks.pdfJsGetDocument,
+    GlobalWorkerOptions: { workerSrc: "" },
 }));
 
 import { PdfToJpgProcessor } from "./PdfToJpgProcessor";
@@ -62,7 +72,10 @@ function createContext(): ProcessingContext {
 }
 
 describe("PdfToJpgProcessor", () => {
-    afterEach(() => vi.clearAllMocks());
+    afterEach(() => {
+        vi.clearAllMocks();
+        vi.unstubAllGlobals();
+    });
 
     it("renders every page, encodes JPEGs, and packages them in a ZIP", async () => {
         mocks.getPageCount.mockReturnValue(2);
@@ -89,6 +102,64 @@ describe("PdfToJpgProcessor", () => {
             "page_1.jpg",
             "page_2.jpg",
         ]);
+        expect(mocks.closeDocument).toHaveBeenCalledOnce();
+    });
+
+    it("falls back to PDF.js when PDFium cannot open the PDF", async () => {
+        mocks.openDocument.mockRejectedValue(new Error(
+            "Trailer Root object 1 0 does not exist in the PDF object tree."
+        ));
+        mocks.pdfJsGetPage.mockResolvedValue({
+            getViewport: () => ({ width: 2, height: 1 }),
+            render: mocks.pdfJsPageRender,
+            cleanup: mocks.pdfJsPageCleanup,
+        });
+        mocks.pdfJsPageRender.mockReturnValue({ promise: Promise.resolve() });
+        mocks.pdfJsGetDocument.mockReturnValue({
+            promise: Promise.resolve({
+                numPages: 1,
+                getPage: mocks.pdfJsGetPage,
+                destroy: mocks.pdfJsDestroy,
+            }),
+        });
+        mocks.pdfJsDestroy.mockResolvedValue(undefined);
+        mocks.encode.mockResolvedValue(new Blob(["jpeg"], {
+            type: "image/jpeg",
+        }));
+        mocks.zipSync.mockReturnValue(new Uint8Array([80, 75, 3, 4]));
+
+        const canvasContext = {
+            getImageData: () => ({
+                data: new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 255]),
+            }),
+        };
+        vi.stubGlobal("document", {
+            createElement: vi.fn(() => ({
+                width: 0,
+                height: 0,
+                getContext: vi.fn(() => canvasContext),
+            })),
+        });
+
+        const result = await new TestPdfToJpgProcessor().runCore(createContext());
+
+        expect(result.success).toBe(true);
+        expect(result.outputFile?.name).toBe("jpg_pages.zip");
+        expect(mocks.pdfJsGetDocument).toHaveBeenCalledOnce();
+        expect(mocks.pdfJsGetPage).toHaveBeenCalledWith(1);
+        expect(mocks.pdfJsPageRender).toHaveBeenCalledOnce();
+        expect(mocks.encode).toHaveBeenCalledWith(
+            expect.objectContaining({
+                width: 2,
+                height: 1,
+                stride: 8,
+                pixels: new Uint8Array([0, 0, 255, 255, 0, 255, 0, 255]),
+            }),
+            0.9,
+            false
+        );
+        expect(mocks.pdfJsPageCleanup).toHaveBeenCalledOnce();
+        expect(mocks.pdfJsDestroy).toHaveBeenCalledOnce();
         expect(mocks.closeDocument).toHaveBeenCalledOnce();
     });
 

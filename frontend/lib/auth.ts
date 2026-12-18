@@ -88,11 +88,19 @@ function normalizeApiUrl(apiUrl: string): string {
 }
 
 async function requestRefresh(apiUrl: string, startingGeneration: number): Promise<string | null> {
-  const response = await fetch(`${normalizeApiUrl(apiUrl)}/accounts/refresh`, {
+  let response = await fetch(`${normalizeApiUrl(apiUrl)}/accounts/refresh`, {
     method: "POST",
     credentials: "include",
     cache: "no-store",
   });
+  if (response.status === 409) {
+    // Another tab may have rotated the shared cookie concurrently.
+    response = await fetch(`${normalizeApiUrl(apiUrl)}/accounts/refresh`, {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+    });
+  }
   if (authGeneration !== startingGeneration) return getAccessToken();
   if (!response.ok) {
     clearAccessToken();

@@ -309,12 +309,10 @@ export abstract class BasePdfProcessor
                     );
 
                 if (mergeCompatibilityFallback) {
-
                     console.warn(
                         "Browser structural validation failed. Allowing Merge processor to attempt compatibility fallback.",
                         failedResults
                     );
-
                     continue;
                 }
 

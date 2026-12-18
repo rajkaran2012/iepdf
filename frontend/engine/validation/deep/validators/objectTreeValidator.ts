@@ -76,7 +76,7 @@ export class ObjectTreeValidator
         return this.createSuccessResult(
             startedAt,
             timer,
-            `Valid PDF object tree (${result.objectCount} objects, Root ${result.rootObjectNumber} ${result.rootGenerationNumber} R).`
+            `PDF parser successfully resolved the document Catalog and object tree (Root ${result.rootObjectNumber} ${result.rootGenerationNumber} R).`
         );
 
     }

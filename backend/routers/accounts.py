@@ -592,29 +592,43 @@ def refresh_account_session(
     refresh_token = request.cookies.get(ACCOUNT_REFRESH_COOKIE)
     if not refresh_token:
         _clear_account_refresh_cookie(response)
-        raise HTTPException(status_code=401, detail="Account session is missing or expired.")
+        response.status_code = 401
+        return {"detail": "Account session is missing or expired."}
 
     try:
         user_id, replacement, absolute_expires_at = rotate_account_refresh_session(
             session, refresh_token
         )
-        user = session.execute(
-            select(User).where(User.id == user_id)
-        ).scalar_one_or_none()
-        if user is None or user.status != "active":
-            revoke_account_refresh_session(session, replacement)
-            _clear_account_refresh_cookie(response)
-            raise HTTPException(status_code=401, detail="Account is no longer active.")
-        _set_account_refresh_cookie(response, replacement, absolute_expires_at)
-        return {
-            "access_token": create_access_token(user.id),
-            "token_type": "bearer",
-            "expires_in": 3600,
-        }
     except HTTPException as exc:
         if exc.status_code == 401:
             _clear_account_refresh_cookie(response)
+            response.status_code = 401
+            return {"detail": exc.detail}
         raise
+
+    user = session.execute(
+        select(User).where(User.id == user_id)
+    ).scalar_one_or_none()
+    if user is None or user.status != "active":
+        revoke_account_refresh_session(session, replacement)
+        _clear_account_refresh_cookie(response)
+        response.status_code = 401
+        return {"detail": "Account is no longer active."}
+
+    # Persist the rotated credential even if access-token signing is temporarily
+    # misconfigured, so the browser can retry without replaying the old token.
+    _set_account_refresh_cookie(response, replacement, absolute_expires_at)
+    try:
+        access_token = create_access_token(user.id)
+    except Exception:
+        response.status_code = 503
+        return {"detail": "Account authentication is temporarily unavailable."}
+
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "expires_in": 3600,
+    }
 
 
 @router.post("/logout")
@@ -625,10 +639,15 @@ def logout_account_session(
 ) -> dict[str, str]:
     """Revoke the current refresh session and clear its browser cookie."""
     _require_account_browser_origin(request)
-    revoke_account_refresh_session(
-        session,
-        request.cookies.get(ACCOUNT_REFRESH_COOKIE),
-    )
+    try:
+        revoke_account_refresh_session(
+            session,
+            request.cookies.get(ACCOUNT_REFRESH_COOKIE),
+        )
+    except HTTPException as exc:
+        _clear_account_refresh_cookie(response)
+        response.status_code = exc.status_code
+        return {"detail": str(exc.detail)}
     _clear_account_refresh_cookie(response)
     return {"status": "signed_out"}
 

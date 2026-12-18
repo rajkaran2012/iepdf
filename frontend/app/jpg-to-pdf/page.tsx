@@ -10,10 +10,6 @@ import { validationGateway } from "@/engine/validation/gateway/ValidationGateway
 
 import ToolLayout from "@/components/layout/ToolLayout";
 import useToast from "@/hooks/useToast";
-import { ValidationConstants } from "@/engine/validation/common/validationConstants";
-
-const MAX_FILE_SIZE =
-    ValidationConstants.BOUNDARY_VALIDATION.MAX_FILE_SIZE_BYTES;
 
 const ACCEPTED_EXTENSIONS = [
     "jpg",
@@ -647,7 +643,7 @@ export default function JpgToPdf() {
                             </p>
 
                             <p className="mt-5 text-xs text-gray-400">
-                                Maximum 15 MiB per image
+                                Your plan’s per-image size limit applies
                             </p>
                         </div>
                     </>

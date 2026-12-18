@@ -13,6 +13,7 @@ on:
       - main
     paths:
       - "frontend/**"
+      - "backend/**"
       - ".github/workflows/frontend-checks.yml"
 
 permissions:

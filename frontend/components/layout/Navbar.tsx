@@ -5,11 +5,13 @@ import { useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 
 import { TOOL_REGISTRY } from "@/config/toolRegistry";
+import { API_URL } from "@/lib/api";
 import BrandLogo from "@/components/layout/BrandLogo";
 import Link from "next/link";
 import {
-  clearAccessToken,
+  initializeAuth,
   isAuthenticated,
+  signOut,
   subscribeToAuth,
 } from "@/lib/auth";
 
@@ -17,16 +19,23 @@ export default function Navbar() {
   const [open, setOpen] = useState(false);
   const router = useRouter();
 
+  useEffect(() => {
+    void initializeAuth(API_URL);
+  }, []);
+
   const signedIn = useSyncExternalStore(
     subscribeToAuth,
     isAuthenticated,
     () => false
   );
 
-  function handleSignOut() {
-    clearAccessToken();
+  async function handleSignOut() {
     setOpen(false);
-    router.push("/");
+    try {
+      await signOut(API_URL);
+    } finally {
+      router.push("/");
+    }
   }
 
   return (

@@ -302,7 +302,7 @@ export default function MergeWorkspace({
                 </svg>
                 <span className="mb-1 text-sm font-semibold text-slate-700">Add PDF Files</span>
                 <span className="text-[17px] font-semibold tracking-tight text-slate-800">Drop PDFs here</span>
-                <span className="mt-1 text-sm text-slate-500">or click to browse &#183; Max 15 MiB each</span>
+                <span className="mt-1 text-sm text-slate-500">or click to browse &#183; Per-file size limit depends on your plan</span>
             </button>
             <div className="mt-2.5 flex items-center justify-between border-b border-slate-200 pb-2">
                 <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">PDF files</span>

@@ -59,7 +59,7 @@ class AccountRefreshSessionTests(unittest.TestCase):
             token_hash=hashlib.sha256(token.encode()).hexdigest(),
             expires_at=datetime.now(timezone.utc) + timedelta(days=2),
             absolute_expires_at=absolute_expiry,
-            consumed_at=datetime.now(timezone.utc),
+            consumed_at=datetime.now(timezone.utc) - timedelta(minutes=1),
             revoked_at=None,
         )
         result = MagicMock()

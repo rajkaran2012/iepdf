@@ -19,6 +19,7 @@ let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let initialization: Promise<void> | null = null;
 let refreshInFlight: Promise<string | null> | null = null;
 let configuredApiUrl = "";
+let authGeneration = 0;
 const authListeners = new Set<() => void>();
 
 function notifyAuthChange(): void {
@@ -56,6 +57,7 @@ export function setAccessToken(accessToken: string, expiresInSeconds = 3600): vo
   if (!Number.isFinite(expiresInSeconds) || expiresInSeconds <= 0) {
     throw new Error("A valid token lifetime is required.");
   }
+  authGeneration += 1;
   session = { accessToken, expiresAt: Date.now() + expiresInSeconds * 1000 };
   scheduleRefresh();
   notifyAuthChange();
@@ -64,6 +66,7 @@ export function setAccessToken(accessToken: string, expiresInSeconds = 3600): vo
 export function getAccessToken(): string | null {
   if (!session) return null;
   if (Date.now() >= session.expiresAt) {
+    authGeneration += 1;
     session = null;
     clearRefreshTimer();
     notifyAuthChange();
@@ -74,6 +77,7 @@ export function getAccessToken(): string | null {
 
 export function clearAccessToken(): void {
   const hadSession = session !== null;
+  authGeneration += 1;
   session = null;
   clearRefreshTimer();
   if (hadSession) notifyAuthChange();
@@ -83,18 +87,20 @@ function normalizeApiUrl(apiUrl: string): string {
   return apiUrl.replace(/\/+$/, "");
 }
 
-async function requestRefresh(apiUrl: string): Promise<string | null> {
+async function requestRefresh(apiUrl: string, startingGeneration: number): Promise<string | null> {
   const response = await fetch(`${normalizeApiUrl(apiUrl)}/accounts/refresh`, {
     method: "POST",
     credentials: "include",
     cache: "no-store",
   });
+  if (authGeneration !== startingGeneration) return getAccessToken();
   if (!response.ok) {
     clearAccessToken();
     return null;
   }
 
   const data = (await response.json()) as TokenResponse;
+  if (authGeneration !== startingGeneration) return getAccessToken();
   if (
     typeof data.access_token !== "string" ||
     !data.access_token ||
@@ -113,7 +119,8 @@ async function requestRefresh(apiUrl: string): Promise<string | null> {
 export async function refreshAccessToken(apiUrl: string): Promise<string | null> {
   configuredApiUrl = apiUrl;
   if (refreshInFlight) return refreshInFlight;
-  refreshInFlight = requestRefresh(apiUrl).catch(() => {
+  const startingGeneration = authGeneration;
+  refreshInFlight = requestRefresh(apiUrl, startingGeneration).catch(() => {
     clearAccessToken();
     return null;
   }).finally(() => {

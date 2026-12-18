@@ -6,8 +6,8 @@ import { API_URL } from "@/lib/api";
 import { clearAccessToken, getAccountPlan, initializeAuth, type AccountPlan } from "@/lib/auth";
 
 function formatBytes(bytes: number): string {
-  if (bytes >= 1024 ** 3) return `${bytes / (1024 ** 3)} GB`;
-  if (bytes >= 1024 ** 2) return `${bytes / (1024 ** 2)} MB`;
+  if (bytes >= 1024 ** 3) return `${(bytes / (1024 ** 3))} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / (1024 ** 2))} MB`;
   return `${Math.round(bytes / 1024)} KB`;
 }
 
@@ -72,6 +72,14 @@ export default function AccountPlanPanel() {
     ["JPG to PDF", plan.tools["jpg-to-pdf"]],
   ] as const;
 
+  const paidBenefits = [
+    "No advertisements — enjoy an uninterrupted experience.",
+    "No PDF watermarks — get clean, professional output.",
+    "No daily task limit — process PDFs whenever you need.",
+    "Larger file and batch limits — handle bigger files and more documents at once.",
+    "Priority processing eligibility — eligible when priority processing is available.",
+  ];
+
   return (
     <section aria-labelledby="account-plan-heading" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -85,6 +93,26 @@ export default function AccountPlanPanel() {
           {plan.daily_task_limit === null ? "Unlimited daily tasks" : `${plan.daily_task_limit} tasks per day`}
         </span>
       </div>
+
+      {plan.plan_id === "paid" && (
+        <div className="mt-5 rounded-xl border border-slate-200 p-4 sm:p-5">
+          <h3 className="text-lg font-semibold text-slate-950">Your Paid plan benefits</h3>
+          <p className="mt-1 text-sm text-slate-600">
+            Get more done with iePDF — without limits getting in your way.
+          </p>
+          <ul className="mt-4 grid gap-3 text-sm text-slate-700 sm:grid-cols-2">
+            {paidBenefits.map((benefit) => (
+              <li key={benefit} className="flex gap-2">
+                <span aria-hidden="true" className="font-bold text-emerald-600">✓</span>
+                <span>{benefit}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-xs text-slate-500">
+            Priority eligibility does not guarantee faster processing. Your current limits are shown below.
+          </p>
+        </div>
+      )}
 
       <div className="mt-5 grid gap-3 sm:grid-cols-3">
         <div className="rounded-xl bg-slate-50 p-4">

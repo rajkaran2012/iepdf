@@ -50,6 +50,30 @@ class AccountRefreshSessionTests(unittest.TestCase):
         self.assertEqual(new_row.token_hash, hashlib.sha256(replacement.encode()).hexdigest())
         db.commit.assert_called_once()
 
+    def test_parallel_refresh_overlap_is_retryable_without_revocation(self):
+        db = MagicMock()
+        token, absolute_expiry = create_account_refresh_session(db, 42)
+        old_row = MagicMock(
+            session_id=token.split(".", 1)[0],
+            user_id=42,
+            token_hash=hashlib.sha256(token.encode()).hexdigest(),
+            expires_at=datetime.now(timezone.utc) + timedelta(days=2),
+            absolute_expires_at=absolute_expiry,
+            consumed_at=datetime.now(timezone.utc),
+            revoked_at=None,
+        )
+        result = MagicMock()
+        result.scalars.return_value = [old_row]
+        db.execute.side_effect = [MagicMock(), result]
+
+        with self.assertRaises(HTTPException) as raised:
+            rotate_account_refresh_session(db, token)
+
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIsNone(old_row.revoked_at)
+        db.rollback.assert_called_once()
+        db.commit.assert_not_called()
+
     def test_reuse_of_consumed_token_revokes_session(self):
         db = MagicMock()
         token, absolute_expiry = create_account_refresh_session(db, 42)

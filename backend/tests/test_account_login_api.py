@@ -48,6 +48,11 @@ class AccountLoginApiTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 200, response.text)
+        cookie = response.headers.get("set-cookie", "").lower()
+        self.assertIn("httponly", cookie)
+        self.assertIn("secure", cookie)
+        self.assertIn("samesite=lax", cookie)
+        self.assertIn("path=/accounts", cookie)
         self.assertEqual(
             response.json(),
             {

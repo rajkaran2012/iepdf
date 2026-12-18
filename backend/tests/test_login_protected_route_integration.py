@@ -80,7 +80,7 @@ class LoginToProtectedRouteTests(unittest.TestCase):
                     app.dependency_overrides[dependency] = previous
 
         self.addCleanup(restore_overrides)
-        self.client = TestClient(app, raise_server_exceptions=False)
+        self.client = TestClient(app, headers={"Origin": "https://iepdf.com"}, raise_server_exceptions=False)
 
     def make_pdf(self):
         writer = PdfWriter()

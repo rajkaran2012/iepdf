@@ -11,8 +11,6 @@ export async function validateFiles(
 ): Promise<ValidationResult> {
 
     const rule = TOOL_RULES[toolType];
-    const accountPlan = await getEffectivePlan();
-    const limits = accountPlan.tools[toolType];
 
     // No file selected
 
@@ -32,6 +30,9 @@ export async function validateFiles(
     }
 
 
+
+    const accountPlan = await getEffectivePlan();
+    const limits = accountPlan.tools[toolType];
 
     // Execute Validation Engine
 

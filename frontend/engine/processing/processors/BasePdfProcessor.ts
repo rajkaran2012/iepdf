@@ -66,6 +66,10 @@ import {
     validationGateway
 } from "../../validation/gateway/ValidationGateway";
 
+import {
+    ValidationErrorCode
+} from "../../validation/pipeline/validationTypes";
+
 
 export abstract class BasePdfProcessor
     implements IPdfProcessor {
@@ -303,6 +307,14 @@ export abstract class BasePdfProcessor
                                 result.errorCode
                             )
                     );
+
+                if (mergeCompatibilityFallback) {
+                    console.warn(
+                        "Browser structural validation failed. Allowing Merge processor to attempt compatibility fallback.",
+                        failedResults
+                    );
+                    continue;
+                }
 
                 const failedResult =
                     failedResults[0];

@@ -666,7 +666,7 @@ export default function JpgToPdf() {
                                         ? "image"
                                         : "images"}
                                     {totalSizeText
-                                        ? ` ï¿½ ${totalSizeText}`
+                                        ? ` - ${totalSizeText}`
                                         : ""}
                                 </p>
                             </div>
@@ -787,7 +787,7 @@ export default function JpgToPdf() {
 
                                                 <p className="mt-1 text-xs text-gray-500">
                                                     {workspaceFile.extension.toUpperCase()}{" "}
-                                                    ï¿½{" "}
+                                                    -{" "}
                                                     {(
                                                         workspaceFile.size /
                                                         1024 /
@@ -846,7 +846,7 @@ export default function JpgToPdf() {
                                     </p>
 
                                     <p className="mt-1 text-sm font-medium text-gray-900">
-                                        Single PDF ï¿½ {workspaceFiles.length}{" "}
+                                        Single PDF - {workspaceFiles.length}{" "}
                                         {workspaceFiles.length === 1
                                             ? "page"
                                             : "pages"}

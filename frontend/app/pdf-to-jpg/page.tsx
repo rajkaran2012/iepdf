@@ -418,7 +418,7 @@ export default function PdfToJpg() {
                             </p>
 
                             <p className="mt-5 text-xs text-gray-400">
-                                PDF Ã‚Â· Maximum 15 MiB
+                                PDF · Maximum 15 MiB
                             </p>
                         </div>
                     </>
@@ -440,7 +440,7 @@ export default function PdfToJpg() {
                                         <p className="mt-1 text-sm text-gray-500">
                                             PDF document
                                             {fileSize
-                                                ? ` Ã‚Â· ${fileSize}`
+                                                ? ` · ${fileSize}`
                                                 : ""}
                                         </p>
                                     </div>
@@ -477,7 +477,7 @@ export default function PdfToJpg() {
                                     </p>
 
                                     <p className="mt-1 text-sm font-medium text-gray-900">
-                                        JPG images Ã‚Â· All PDF pages
+                                        JPG images · All PDF pages
                                     </p>
                                 </div>
 

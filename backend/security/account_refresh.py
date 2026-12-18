@@ -84,19 +84,28 @@ def rotate_account_refresh_session(session: Session, token: str) -> tuple[int, s
         if matching is None:
             session.rollback()
             raise HTTPException(status_code=401, detail="Invalid or expired account session.")
-        if (
-            matching.consumed_at is not None
-            or matching.revoked_at is not None
-            or matching.expires_at <= now
-            or matching.absolute_expires_at <= now
-        ):
-            # A previously issued token being presented again is evidence of
-            # replay; revoke every credential in this browser session.
+        if matching.consumed_at is not None:
+            # Parallel tabs can submit the same cookie before either response
+            # updates the shared browser cookie jar. Treat a brief overlap as
+            # a retryable race; a later replay revokes the session.
+            if now - matching.consumed_at <= timedelta(seconds=30):
+                session.rollback()
+                raise HTTPException(status_code=409, detail="Account session refresh is already in progress.")
             for row in records:
                 if row.revoked_at is None:
                     row.revoked_at = now
             session.commit()
-            raise HTTPException(status_code=401, detail="Account session expired or refresh-token reuse detected.")
+            raise HTTPException(status_code=401, detail="Account refresh-token reuse detected.")
+        if (
+            matching.revoked_at is not None
+            or matching.expires_at <= now
+            or matching.absolute_expires_at <= now
+        ):
+            for row in records:
+                if row.revoked_at is None:
+                    row.revoked_at = now
+            session.commit()
+            raise HTTPException(status_code=401, detail="Account session expired.");
 
         replacement = _new_token(session_id)
         replacement_expiry = min(now + ACCOUNT_REFRESH_TTL, matching.absolute_expires_at)

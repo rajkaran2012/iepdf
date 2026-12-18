@@ -1,6 +1,6 @@
 /**
- * In-memory authentication state for iePDF.
- * Access tokens are intentionally not persisted to browser storage.
+ * In-memory access-token state backed by a secure HttpOnly refresh cookie.
+ * Access tokens are never written to browser storage.
  */
 
 type AuthSession = {
@@ -8,11 +8,38 @@ type AuthSession = {
   expiresAt: number;
 };
 
+type TokenResponse = {
+  access_token?: string;
+  token_type?: string;
+  expires_in?: number;
+};
+
 let session: AuthSession | null = null;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+let initialization: Promise<void> | null = null;
+let refreshInFlight: Promise<string | null> | null = null;
+let configuredApiUrl = "";
 const authListeners = new Set<() => void>();
 
 function notifyAuthChange(): void {
   authListeners.forEach((listener) => listener());
+}
+
+function clearRefreshTimer(): void {
+  if (refreshTimer !== null) {
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
+  }
+}
+
+function scheduleRefresh(): void {
+  clearRefreshTimer();
+  if (!session || typeof window === "undefined") return;
+  const remaining = session.expiresAt - Date.now();
+  const delay = Math.max(1_000, remaining - 5 * 60 * 1000);
+  refreshTimer = setTimeout(() => {
+    void refreshAccessToken(configuredApiUrl);
+  }, delay);
 }
 
 export function subscribeToAuth(listener: () => void): () => void {
@@ -24,43 +51,99 @@ export function isAuthenticated(): boolean {
   return session !== null && Date.now() < session.expiresAt;
 }
 
-export function setAccessToken(
-  accessToken: string,
-  expiresInSeconds = 3600
-): void {
-  if (!accessToken.trim()) {
-    throw new Error("An access token is required.");
-  }
-
+export function setAccessToken(accessToken: string, expiresInSeconds = 3600): void {
+  if (!accessToken.trim()) throw new Error("An access token is required.");
   if (!Number.isFinite(expiresInSeconds) || expiresInSeconds <= 0) {
     throw new Error("A valid token lifetime is required.");
   }
-
-  session = {
-    accessToken,
-    expiresAt: Date.now() + expiresInSeconds * 1000,
-  };
-
+  session = { accessToken, expiresAt: Date.now() + expiresInSeconds * 1000 };
+  scheduleRefresh();
   notifyAuthChange();
 }
 
 export function getAccessToken(): string | null {
   if (!session) return null;
-
   if (Date.now() >= session.expiresAt) {
     session = null;
+    clearRefreshTimer();
     notifyAuthChange();
     return null;
   }
-
   return session.accessToken;
 }
 
 export function clearAccessToken(): void {
   const hadSession = session !== null;
   session = null;
-
+  clearRefreshTimer();
   if (hadSession) notifyAuthChange();
+}
+
+function normalizeApiUrl(apiUrl: string): string {
+  return apiUrl.replace(/\\/+$/, "");
+}
+
+async function requestRefresh(apiUrl: string): Promise<string | null> {
+  const response = await fetch(`${normalizeApiUrl(apiUrl)}/accounts/refresh`, {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    clearAccessToken();
+    return null;
+  }
+
+  const data = (await response.json()) as TokenResponse;
+  if (
+    typeof data.access_token !== "string" ||
+    !data.access_token ||
+    data.token_type?.toLowerCase() !== "bearer" ||
+    typeof data.expires_in !== "number" ||
+    !Number.isFinite(data.expires_in) ||
+    data.expires_in <= 0
+  ) {
+    clearAccessToken();
+    return null;
+  }
+  setAccessToken(data.access_token, data.expires_in);
+  return data.access_token;
+}
+
+export async function refreshAccessToken(apiUrl: string): Promise<string | null> {
+  configuredApiUrl = apiUrl;
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = requestRefresh(apiUrl).catch(() => {
+    clearAccessToken();
+    return null;
+  }).finally(() => {
+    refreshInFlight = null;
+  });
+  return refreshInFlight;
+}
+
+/** Restore a signed-in session once per page load, before protected work begins. */
+export async function initializeAuth(apiUrl: string): Promise<void> {
+  configuredApiUrl = apiUrl;
+  if (getAccessToken()) return;
+  if (!initialization) {
+    initialization = refreshAccessToken(apiUrl).then(() => undefined).finally(() => {
+      initialization = null;
+    });
+  }
+  await initialization;
+}
+
+export async function signOut(apiUrl: string): Promise<void> {
+  try {
+    await fetch(`${normalizeApiUrl(apiUrl)}/accounts/logout`, {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+    });
+  } finally {
+    clearAccessToken();
+  }
 }
 
 export type AccountToolLimit = {
@@ -82,25 +165,20 @@ export type AccountPlan = {
 
 export async function getAccountPlan(apiUrl: string): Promise<AccountPlan> {
   const token = getAccessToken();
-
   if (!token) {
     throw new Error("Sign in with a verified iePDF account to view plan details.");
   }
-
-  const baseUrl = apiUrl.replace(/\/+$/, "");
-  const response = await fetch(`${baseUrl}/accounts/me`, {
+  const response = await fetch(`${normalizeApiUrl(apiUrl)}/accounts/me`, {
     method: "GET",
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
-
   if (!response.ok) {
     throw new Error(
       response.status === 401 || response.status === 403
         ? "Your session is no longer authorized. Please sign in again."
-        : "Unable to load your account plan. Please try again."
+        : "Unable to load your account plan. Please try again.",
     );
   }
-
   return (await response.json()) as AccountPlan;
 }

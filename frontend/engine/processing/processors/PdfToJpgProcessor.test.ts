@@ -78,6 +78,7 @@ describe("PdfToJpgProcessor", () => {
     });
 
     it("renders every page, encodes JPEGs, and packages them in a ZIP", async () => {
+        mocks.openDocument.mockResolvedValue(undefined);
         mocks.getPageCount.mockReturnValue(2);
         mocks.renderPage.mockReturnValue({
             width: 1,
@@ -164,6 +165,7 @@ describe("PdfToJpgProcessor", () => {
     });
 
     it("closes the renderer and returns a controlled error if rendering fails", async () => {
+        mocks.openDocument.mockResolvedValue(undefined);
         mocks.getPageCount.mockReturnValue(1);
         mocks.renderPage.mockImplementation(() => {
             throw new Error("Page render failed.");

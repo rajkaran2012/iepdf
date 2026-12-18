@@ -1,4 +1,5 @@
 import { zipSync } from "fflate";
+import type { PDFDocumentProxy } from "pdfjs-dist";
 
 import { PdfiumPageRenderer } from "@/engine/rendering/PdfiumPageRenderer";
 import { JpegEncoder } from "@/engine/rendering/JpegEncoder";
@@ -34,13 +35,34 @@ export class PdfToJpgProcessor extends BasePdfProcessor {
             };
         }
 
-        try {
-            await this.renderer.openDocument(
-                workspaceFile.file
-            );
+        let pdfJsDocument: PDFDocumentProxy | null = null;
 
-            const pageCount =
-                this.renderer.getPageCount();
+        try {
+            let pageCount: number;
+            let usePdfJsFallback = false;
+
+            try {
+                await this.renderer.openDocument(workspaceFile.file);
+                pageCount = this.renderer.getPageCount();
+            } catch {
+                // PDFium can reject valid PDFs with uncommon trailer/xref layouts.
+                // PDF.js is already used by the upload analyzer, so use it as a
+                // compatibility fallback rather than failing the conversion.
+                const { getDocument, GlobalWorkerOptions, version } =
+                    await import("pdfjs-dist/legacy/build/pdf.mjs");
+
+                if (typeof window !== "undefined") {
+                    GlobalWorkerOptions.workerSrc =
+                        `https://unpkg.com/pdfjs-dist@${version}/build/pdf.worker.min.mjs`;
+                }
+
+                const loadingTask = getDocument({
+                    data: new Uint8Array(await workspaceFile.file.arrayBuffer()),
+                });
+                pdfJsDocument = await loadingTask.promise;
+                pageCount = pdfJsDocument.numPages;
+                usePdfJsFallback = true;
+            }
 
             if (pageCount <= 0) {
                 return {
@@ -58,11 +80,41 @@ export class PdfToJpgProcessor extends BasePdfProcessor {
                 index < pageCount;
                 index++
             ) {
-                const renderedPage =
-                    this.renderer.renderPage(
-                        index,
-                        150
-                    );
+                let renderedPage;
+
+                if (usePdfJsFallback && pdfJsDocument) {
+                    const page = await pdfJsDocument.getPage(index + 1);
+                    const viewport = page.getViewport({ scale: 150 / 72 });
+                    const canvas = document.createElement("canvas");
+                    canvas.width = Math.ceil(viewport.width);
+                    canvas.height = Math.ceil(viewport.height);
+                    const canvasContext = canvas.getContext("2d", { alpha: false });
+
+                    if (!canvasContext) {
+                        throw new Error("Unable to create a canvas for PDF rendering.");
+                    }
+
+                    await page.render({ canvas, canvasContext, viewport }).promise;
+                    const rgba = canvasContext.getImageData(0, 0, canvas.width, canvas.height).data;
+                    const bgra = new Uint8Array(rgba.length);
+
+                    for (let pixel = 0; pixel < rgba.length; pixel += 4) {
+                        bgra[pixel] = rgba[pixel + 2];
+                        bgra[pixel + 1] = rgba[pixel + 1];
+                        bgra[pixel + 2] = rgba[pixel];
+                        bgra[pixel + 3] = 255;
+                    }
+
+                    renderedPage = {
+                        width: canvas.width,
+                        height: canvas.height,
+                        stride: canvas.width * 4,
+                        pixels: bgra,
+                    };
+                    page.cleanup();
+                } else {
+                    renderedPage = this.renderer.renderPage(index, 150);
+                }
 
                 const jpegBlob =
                     await this.encoder.encode(
@@ -121,6 +173,9 @@ export class PdfToJpgProcessor extends BasePdfProcessor {
             };
         } finally {
             this.renderer.closeDocument();
+            if (pdfJsDocument) {
+                await pdfJsDocument.destroy();
+            }
         }
     }
 }

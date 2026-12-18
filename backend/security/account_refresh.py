@@ -105,7 +105,7 @@ def rotate_account_refresh_session(session: Session, token: str) -> tuple[int, s
                 if row.revoked_at is None:
                     row.revoked_at = now
             session.commit()
-            raise HTTPException(status_code=401, detail="Account session expired.");
+            raise HTTPException(status_code=401, detail="Account session expired.")
 
         replacement = _new_token(session_id)
         replacement_expiry = min(now + ACCOUNT_REFRESH_TTL, matching.absolute_expires_at)

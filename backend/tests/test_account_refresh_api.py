@@ -40,7 +40,6 @@ class AccountRefreshApiTests(unittest.TestCase):
             "iepdf_account_refresh",
             "22222222-2222-4222-8222-222222222222." + "x" * 64,
             path="/accounts",
-            secure=True,
         )
 
         with (

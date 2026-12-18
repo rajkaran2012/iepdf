@@ -27,6 +27,7 @@ class AccountRefreshSessionTests(unittest.TestCase):
     def test_rotation_consumes_old_token_and_returns_replacement(self):
         db = MagicMock()
         token, absolute_expiry = create_account_refresh_session(db, 42)
+        db.reset_mock()
         old_row = MagicMock(
             session_id=token.split(".", 1)[0],
             user_id=42,

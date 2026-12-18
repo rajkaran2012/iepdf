@@ -308,10 +308,35 @@ export abstract class BasePdfProcessor
                             )
                     );
 
+                // PDF -> JPG has independent standards-based parsers (PDFium,
+                // then PDF.js) in its processing path. The lightweight object
+                // scanner cannot see catalog objects stored inside compressed
+                // /ObjStm containers, so this one structural false-positive
+                // must not prevent those parsers from validating and rendering
+                // the document. All other validation failures remain blocking.
+                const pdfToJpgObjectStreamCompatibility =
+                    context.toolType === "pdf-to-jpg" &&
+                    failedResults.length > 0 &&
+                    failedResults.every(
+                        result =>
+                            result.errorCode ===
+                            ValidationErrorCode.INVALID_OBJECT_TREE
+                    );
+
                 if (mergeCompatibilityFallback) {
 
                     console.warn(
                         "Browser structural validation failed. Allowing Merge processor to attempt compatibility fallback.",
+                        failedResults
+                    );
+
+                    continue;
+                }
+
+                if (pdfToJpgObjectStreamCompatibility) {
+
+                    console.warn(
+                        "Object-tree text scan cannot inspect compressed PDF object streams. Allowing PDFium/PDF.js parser validation for PDF-to-JPG.",
                         failedResults
                     );
 

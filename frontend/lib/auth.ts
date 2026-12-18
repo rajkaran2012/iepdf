@@ -80,7 +80,7 @@ export function clearAccessToken(): void {
 }
 
 function normalizeApiUrl(apiUrl: string): string {
-  return apiUrl.replace(/\\/+$/, "");
+  return apiUrl.replace(/\/+$/, "");
 }
 
 async function requestRefresh(apiUrl: string): Promise<string | null> {

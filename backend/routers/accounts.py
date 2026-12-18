@@ -273,10 +273,12 @@ def verify_email(
 @router.post("/login")
 def login_account(
     payload: LoginRequest,
+    request: Request,
     response: Response,
     session: Session = Depends(get_db),
 ) -> dict[str, object]:
     """Authenticate an active account and issue a short-lived access token."""
+    _require_account_browser_origin(request)
     enforce_rate_limit(session, "login", payload.email)
     try:
         user = session.execute(

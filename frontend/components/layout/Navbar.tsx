@@ -33,6 +33,8 @@ export default function Navbar() {
     setOpen(false);
     try {
       await signOut(API_URL);
+    } catch {
+      // Local sign-out still completes if the API cannot be reached.
     } finally {
       router.push("/");
     }

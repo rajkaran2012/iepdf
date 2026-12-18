@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { API_URL } from "@/lib/api";
-import { clearAccessToken, getAccountPlan, setAccessToken } from "@/lib/auth";
+import { clearAccessToken, getAccountPlan, setAccessToken, signOut } from "@/lib/auth";
 
 type LoginState = "idle" | "submitting" | "error";
 
@@ -72,7 +72,7 @@ export default function LoginPage() {
       // Confirm the backend-resolved entitlement before completing login.
       const accountPlan = await getAccountPlan(API_URL);
       if (accountPlan.plan_id !== "paid") {
-        clearAccessToken();
+        await signOut(API_URL);
         setState("error");
         setMessage(
           "Your account is verified, but Paid access has not been activated. Please contact support."
@@ -84,7 +84,11 @@ export default function LoginPage() {
       router.push("/");
     } catch {
       if (loginTokenSet) {
-        clearAccessToken();
+        try {
+          await signOut(API_URL);
+        } catch {
+          clearAccessToken();
+        }
       }
       setState("error");
       setMessage(

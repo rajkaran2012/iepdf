@@ -2,11 +2,13 @@
 
 const mocks = vi.hoisted(() => ({
     getAccessToken: vi.fn(),
+    initializeAuth: vi.fn().mockResolvedValue(undefined),
     getAnonymousAccessToken: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
     getAccessToken: mocks.getAccessToken,
+    initializeAuth: mocks.initializeAuth,
 }));
 
 vi.mock("@/lib/anonymousAuth", () => ({

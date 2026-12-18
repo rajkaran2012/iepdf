@@ -23,6 +23,7 @@ class ModelMetadataTests(unittest.TestCase):
                 "account_rate_limits",
                 "anonymous_usage_records",
                 "anonymous_refresh_sessions",
+                "account_refresh_sessions",
             },
         )
 

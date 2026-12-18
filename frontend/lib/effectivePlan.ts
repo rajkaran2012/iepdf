@@ -1,5 +1,5 @@
 ﻿import { API_URL } from "@/lib/api";
-import { getAccessToken, getAccountPlan, type AccountPlan } from "@/lib/auth";
+import { getAccessToken, getAccountPlan, initializeAuth, type AccountPlan } from "@/lib/auth";
 import { getAnonymousAccessToken } from "@/lib/anonymousAuth";
 
 export type EffectivePlan = Omit<AccountPlan, "user_id"> & {
@@ -7,6 +7,7 @@ export type EffectivePlan = Omit<AccountPlan, "user_id"> & {
 };
 
 export async function getEffectivePlan(): Promise<EffectivePlan> {
+  await initializeAuth(API_URL);
   if (getAccessToken()) {
     return getAccountPlan(API_URL);
   }

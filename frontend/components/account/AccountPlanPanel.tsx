@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { API_URL } from "@/lib/api";
-import { clearAccessToken, getAccountPlan, type AccountPlan } from "@/lib/auth";
+import { clearAccessToken, getAccountPlan, initializeAuth, type AccountPlan } from "@/lib/auth";
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${bytes / (1024 ** 3)} GB`;
@@ -20,7 +20,8 @@ export default function AccountPlanPanel() {
   useEffect(() => {
     let cancelled = false;
 
-    getAccountPlan(API_URL)
+    initializeAuth(API_URL)
+      .then(() => getAccountPlan(API_URL))
       .then((accountPlan) => {
         if (!cancelled) {
           setPlan(accountPlan);

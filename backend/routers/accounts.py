@@ -11,13 +11,18 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from database import SessionLocal
 from models import AdminPlanAudit, EmailVerificationToken, Subscription, User
 from security.access_tokens import create_access_token
+from security.account_refresh import (
+    create_account_refresh_session,
+    revoke_account_refresh_session,
+    rotate_account_refresh_session,
+)
 from security.anonymous_access import (
     ANONYMOUS_TOKEN_TTL_SECONDS,
     create_anonymous_token,
@@ -39,6 +44,43 @@ from security.rate_limit import enforce_rate_limit
 
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
+
+ACCOUNT_REFRESH_COOKIE = "iepdf_account_refresh"
+ACCOUNT_REFRESH_COOKIE_PATH = "/accounts"
+ACCOUNT_ALLOWED_ORIGINS = {
+    "https://iepdf.com",
+    "https://www.iepdf.com",
+    "http://localhost:3000",
+}
+
+
+def _require_account_browser_origin(request: Request) -> None:
+    origin = request.headers.get("origin", "")
+    if origin not in ACCOUNT_ALLOWED_ORIGINS:
+        raise HTTPException(status_code=403, detail="Account session request origin is not allowed.")
+
+
+def _set_account_refresh_cookie(response: Response, token: str, absolute_expires_at: datetime) -> None:
+    max_age = max(0, int((absolute_expires_at - datetime.now(timezone.utc)).total_seconds()))
+    response.set_cookie(
+        key=ACCOUNT_REFRESH_COOKIE,
+        value=token,
+        max_age=max_age,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        path=ACCOUNT_REFRESH_COOKIE_PATH,
+    )
+
+
+def _clear_account_refresh_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=ACCOUNT_REFRESH_COOKIE,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        path=ACCOUNT_REFRESH_COOKIE_PATH,
+    )
 
 
 def _anonymous_client_ip(request: Request) -> str:
@@ -231,9 +273,12 @@ def verify_email(
 @router.post("/login")
 def login_account(
     payload: LoginRequest,
+    request: Request,
+    response: Response,
     session: Session = Depends(get_db),
 ) -> dict[str, object]:
     """Authenticate an active account and issue a short-lived access token."""
+    _require_account_browser_origin(request)
     enforce_rate_limit(session, "login", payload.email)
     try:
         user = session.execute(
@@ -251,6 +296,8 @@ def login_account(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
+        refresh_token, absolute_expires_at = create_account_refresh_session(session, user.id)
+        _set_account_refresh_cookie(response, refresh_token, absolute_expires_at)
         return {
             "access_token": create_access_token(user.id),
             "token_type": "bearer",
@@ -535,3 +582,80 @@ def get_current_account(
         "priority_eligible": policy.priority_eligible,
         "tools": tools,
     }
+
+@router.post("/refresh")
+def refresh_account_session(
+    request: Request,
+    response: Response,
+    session: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Rotate the HttpOnly refresh cookie and issue a new short-lived access token."""
+    _require_account_browser_origin(request)
+    refresh_token = request.cookies.get(ACCOUNT_REFRESH_COOKIE)
+    if not refresh_token:
+        _clear_account_refresh_cookie(response)
+        response.status_code = 401
+        return {"detail": "Account session is missing or expired."}
+
+    try:
+        user_id, replacement, absolute_expires_at = rotate_account_refresh_session(
+            session, refresh_token
+        )
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            _clear_account_refresh_cookie(response)
+            response.status_code = 401
+            return {"detail": exc.detail}
+        raise
+
+    # Persist the rotated credential before further account checks so a
+    # transient database or signing failure cannot strand the browser with a
+    # refresh token that has already been consumed.
+    _set_account_refresh_cookie(response, replacement, absolute_expires_at)
+    try:
+        user = session.execute(
+            select(User).where(User.id == user_id)
+        ).scalar_one_or_none()
+    except Exception:
+        response.status_code = 503
+        return {"detail": "Account session could not be verified. Please retry."}
+
+    if user is None or user.status != "active":
+        revoke_account_refresh_session(session, replacement)
+        _clear_account_refresh_cookie(response)
+        response.status_code = 401
+        return {"detail": "Account is no longer active."}
+
+    try:
+        access_token = create_access_token(user.id)
+    except Exception:
+        response.status_code = 503
+        return {"detail": "Account authentication is temporarily unavailable."}
+
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "expires_in": 3600,
+    }
+
+
+@router.post("/logout")
+def logout_account_session(
+    request: Request,
+    response: Response,
+    session: Session = Depends(get_db),
+) -> dict[str, str]:
+    """Revoke the current refresh session and clear its browser cookie."""
+    _require_account_browser_origin(request)
+    try:
+        revoke_account_refresh_session(
+            session,
+            request.cookies.get(ACCOUNT_REFRESH_COOKIE),
+        )
+    except HTTPException as exc:
+        _clear_account_refresh_cookie(response)
+        response.status_code = exc.status_code
+        return {"detail": str(exc.detail)}
+    _clear_account_refresh_cookie(response)
+    return {"status": "signed_out"}
+

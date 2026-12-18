@@ -24,7 +24,7 @@ class AccountLoginApiTests(unittest.TestCase):
             yield self.session
 
         app.dependency_overrides[get_db] = override_get_db
-        self.client = TestClient(app, raise_server_exceptions=False)
+        self.client = TestClient(app, headers={"Origin": "https://iepdf.com"}, raise_server_exceptions=False)
 
     def tearDown(self):
         app.dependency_overrides.pop(get_db, None)
@@ -48,6 +48,11 @@ class AccountLoginApiTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 200, response.text)
+        cookie = response.headers.get("set-cookie", "").lower()
+        self.assertIn("httponly", cookie)
+        self.assertIn("secure", cookie)
+        self.assertIn("samesite=lax", cookie)
+        self.assertIn("path=/accounts", cookie)
         self.assertEqual(
             response.json(),
             {

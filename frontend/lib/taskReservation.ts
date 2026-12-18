@@ -3,7 +3,7 @@
  * The server derives the visitor identity and plan from the bearer token.
  */
 import { API_URL } from "@/lib/api";
-import { getAccessToken } from "@/lib/auth";
+import { getAccessToken, initializeAuth } from "@/lib/auth";
 import { getAnonymousAccessToken } from "@/lib/anonymousAuth";
 
 export class TaskReservationError extends Error {
@@ -23,6 +23,7 @@ export type BrowserReservationTool =
 export async function reserveBrowserTask(
     toolId: BrowserReservationTool
 ): Promise<void> {
+    await initializeAuth(API_URL);
     const accountToken = getAccessToken();
     let token: string;
     let endpoint: string;

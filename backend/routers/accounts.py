@@ -608,18 +608,24 @@ def refresh_account_session(
             return {"detail": exc.detail}
         raise
 
-    user = session.execute(
-        select(User).where(User.id == user_id)
-    ).scalar_one_or_none()
+    # Persist the rotated credential before further account checks so a
+    # transient database or signing failure cannot strand the browser with a
+    # refresh token that has already been consumed.
+    _set_account_refresh_cookie(response, replacement, absolute_expires_at)
+    try:
+        user = session.execute(
+            select(User).where(User.id == user_id)
+        ).scalar_one_or_none()
+    except Exception:
+        response.status_code = 503
+        return {"detail": "Account session could not be verified. Please retry."}
+
     if user is None or user.status != "active":
         revoke_account_refresh_session(session, replacement)
         _clear_account_refresh_cookie(response)
         response.status_code = 401
         return {"detail": "Account is no longer active."}
 
-    # Persist the rotated credential even if access-token signing is temporarily
-    # misconfigured, so the browser can retry without replaying the old token.
-    _set_account_refresh_cookie(response, replacement, absolute_expires_at)
     try:
         access_token = create_access_token(user.id)
     except Exception:

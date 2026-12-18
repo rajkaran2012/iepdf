@@ -81,13 +81,17 @@ def rotate_account_refresh_session(session: Session, token: str) -> tuple[int, s
             raise HTTPException(status_code=401, detail="Invalid or expired account session.")
 
         matching = next((row for row in records if row.token_hash == _hash_token(token)), None)
+        if matching is None:
+            session.rollback()
+            raise HTTPException(status_code=401, detail="Invalid or expired account session.")
         if (
-            matching is None
-            or matching.consumed_at is not None
+            matching.consumed_at is not None
             or matching.revoked_at is not None
             or matching.expires_at <= now
             or matching.absolute_expires_at <= now
         ):
+            # A previously issued token being presented again is evidence of
+            # replay; revoke every credential in this browser session.
             for row in records:
                 if row.revoked_at is None:
                     row.revoked_at = now
@@ -118,6 +122,10 @@ def revoke_account_refresh_session(session: Session, token: str | None) -> None:
     try:
         session_id, _ = _parse_token(token)
         now = datetime.now(timezone.utc)
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:session_id, 0))"),
+            {"session_id": session_id},
+        )
         records = list(session.execute(
             select(AccountRefreshSession)
             .where(AccountRefreshSession.session_id == session_id)

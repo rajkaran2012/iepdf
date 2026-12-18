@@ -7,12 +7,8 @@ import { useRef, useState } from "react";
 import { BrowserPdfAnalyzer } from "@/engine/analysis/BrowserPdfAnalyzer";
 import { PdfToJpgProcessor } from "@/engine/processing/processors/PdfToJpgProcessor";
 import useToast from "@/hooks/useToast";
-import { ValidationConstants } from "@/engine/validation/common/validationConstants";
 
 import ToolLayout from "@/components/layout/ToolLayout";
-
-const MAX_FILE_SIZE =
-    ValidationConstants.BOUNDARY_VALIDATION.MAX_FILE_SIZE_BYTES;
 
 export default function PdfToJpg() {
     const inputRef = useRef<HTMLInputElement>(null);
@@ -418,7 +414,7 @@ export default function PdfToJpg() {
                             </p>
 
                             <p className="mt-5 text-xs text-gray-400">
-                                PDF · Maximum 15 MiB
+                                PDF · Your plan’s file-size limit applies
                             </p>
                         </div>
                     </>

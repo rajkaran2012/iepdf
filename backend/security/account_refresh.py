@@ -14,8 +14,8 @@ from sqlalchemy.orm import Session
 
 from models import AccountRefreshSession
 
-ACCOUNT_REFRESH_TTL = timedelta(days=7)
-ACCOUNT_SESSION_TTL = timedelta(days=30)
+ACCOUNT_REFRESH_TTL = timedelta(days=30)
+ACCOUNT_SESSION_TTL = timedelta(days=90)
 
 
 def _hash_token(token: str) -> str:

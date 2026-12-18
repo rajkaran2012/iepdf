@@ -48,13 +48,15 @@ export class PdfToJpgProcessor extends BasePdfProcessor {
                 // PDFium can reject valid PDFs with uncommon trailer/xref layouts.
                 // PDF.js is already used by the upload analyzer, so use it as a
                 // compatibility fallback rather than failing the conversion.
-                const { getDocument, GlobalWorkerOptions, version } =
+                const { getDocument, GlobalWorkerOptions } =
                     await import("pdfjs-dist/legacy/build/pdf.mjs");
 
-                if (typeof window !== "undefined") {
-                    GlobalWorkerOptions.workerSrc =
-                        `https://unpkg.com/pdfjs-dist@${version}/build/pdf.worker.min.mjs`;
-                }
+                // Bundle the matching worker from the installed pdfjs-dist
+                // package so conversion does not depend on an external CDN.
+                GlobalWorkerOptions.workerSrc = new URL(
+                    "pdfjs-dist/legacy/build/pdf.worker.min.mjs",
+                    import.meta.url
+                ).toString();
 
                 const loadingTask = getDocument({
                     data: new Uint8Array(await workspaceFile.file.arrayBuffer()),

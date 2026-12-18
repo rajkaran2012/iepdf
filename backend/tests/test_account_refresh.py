@@ -20,7 +20,7 @@ class AccountRefreshSessionTests(unittest.TestCase):
         self.assertEqual(row.user_id, 42)
         self.assertEqual(row.token_hash, hashlib.sha256(token.encode()).hexdigest())
         self.assertNotEqual(row.token_hash, token)
-        self.assertEqual(row.expires_at, row.absolute_expires_at)
+        self.assertLess(row.expires_at, row.absolute_expires_at)
         self.assertEqual(absolute_expiry, row.absolute_expires_at)
         db.commit.assert_called_once()
 

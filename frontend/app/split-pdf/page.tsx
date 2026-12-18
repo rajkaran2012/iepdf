@@ -331,7 +331,7 @@ export default function SplitPDF() {
                 {isDragActive ? "Drop your PDF here" : "Drop a PDF here"}
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                Drag and drop anywhere in this workspace Â· Max 15 MB
+                Drag and drop anywhere in this workspace · Your plan’s file-size limit applies
               </p>
 
               <button

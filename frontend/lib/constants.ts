@@ -2,8 +2,8 @@
 // iePDF Frontend Constants
 // =====================================================
 
-// Maximum allowed file size (15 MB)
-export const MAX_FILE_SIZE = 15 * 1024 * 1024;
+// Free-plan fallback only. Signed-in and anonymous workflows use server-returned limits.
+export const MAX_FILE_SIZE = 25 * 1024 * 1024;
 
 // Maximum files allowed
 export const MAX_MERGE_FILES = 20;

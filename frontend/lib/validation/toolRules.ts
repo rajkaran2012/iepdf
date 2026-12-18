@@ -1,6 +1,7 @@
 import {
   MAX_FILE_SIZE,
   MAX_MERGE_FILES,
+  MAX_IMAGE_FILES,
   PDF_MIME,
   IMAGE_MIME_TYPES,
 } from "../constants";
@@ -83,7 +84,7 @@ export const TOOL_RULES: Record<ToolType, ToolRule> = {
     name: "JPG to PDF",
 
     minFiles: 1,
-    maxFiles: 50,
+    maxFiles: MAX_IMAGE_FILES,
 
     acceptedTypes: IMAGE_MIME_TYPES,
 

@@ -10,7 +10,6 @@ import { CompressPdfProcessor } from "@/engine/processing/processors/CompressPdf
 import type { ProcessingContext } from "@/engine/processing/ProcessingContext";
 import type { WorkspaceFile } from "@/engine/processing/WorkspaceFile";
 import useToast from "@/hooks/useToast";
-import { ValidationConstants } from "@/engine/validation/common/validationConstants";
 import { BrowserPdfAnalyzer } from "@/engine/analysis/BrowserPdfAnalyzer";
 
 export default function CompressPDF() {
@@ -36,9 +35,6 @@ export default function CompressPDF() {
 
   const [unlocking, setUnlocking] =
     useState(false);
-
-  const MAX_FILE_SIZE =
-    ValidationConstants.BOUNDARY_VALIDATION.MAX_FILE_SIZE_BYTES;
 
   const handleSelectFile = () => {
     if (!loading) {
@@ -464,7 +460,7 @@ export default function CompressPDF() {
                 </p>
 
                 <p className="mt-1 text-xs text-slate-500">
-                  Drag and drop anywhere in this workspace · Max 15 MB
+                  Drag and drop anywhere in this workspace · Your plan’s file-size limit applies
                 </p>
 
                 <button

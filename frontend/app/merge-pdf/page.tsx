@@ -8,7 +8,6 @@ import { useRef, useState } from "react";
 
 
 import useToast from "@/hooks/useToast";
-import { ValidationConstants } from "@/engine/validation/common/validationConstants";
 
 import ToolLayout from "@/components/layout/ToolLayout";
 import MergeWorkspace from "@/components/MergeWorkspace";
@@ -21,7 +20,6 @@ export default function MergePDF() {
   const [showWorkspace, setShowWorkspace] = useState(true);
 
   const toast = useToast();
-  const MAX_FILE_SIZE = ValidationConstants.BOUNDARY_VALIDATION.MAX_FILE_SIZE_BYTES;
   
   const handlePasswordChange = (
     id: string,

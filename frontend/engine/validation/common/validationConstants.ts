@@ -45,7 +45,8 @@ export const BOUNDARY_VALIDATION = Object.freeze({
      * File Size
      * ---------------------------------------------------------------------- */
 
-    MAX_FILE_SIZE_BYTES: 15 * 1024 * 1024,
+    // Free-plan fallback only; account-specific limits are supplied by the plan API.
+    MAX_FILE_SIZE_BYTES: 25 * 1024 * 1024,
 
     /* -------------------------------------------------------------------------
      * File Name

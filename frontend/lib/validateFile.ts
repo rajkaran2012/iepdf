@@ -3,6 +3,7 @@ import { ToolType, ValidationResult } from "./validationTypes";
 import { TOOL_RULES } from "./validation/toolRules";
 
 import { ValidationPipeline } from "@/engine/validation/pipeline/validationPipeline";
+import { getEffectivePlan } from "@/lib/effectivePlan";
 
 export async function validateFiles(
     files: File[],
@@ -10,6 +11,8 @@ export async function validateFiles(
 ): Promise<ValidationResult> {
 
     const rule = TOOL_RULES[toolType];
+    const accountPlan = await getEffectivePlan();
+    const limits = accountPlan.tools[toolType];
 
     // No file selected
 
@@ -40,7 +43,8 @@ export async function validateFiles(
           files,
           file,
           toolType,
-          rule.maxFileSize
+          limits.max_file_size_bytes,
+          limits.max_files
         );
 
         const failed =

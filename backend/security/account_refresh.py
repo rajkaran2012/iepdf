@@ -140,6 +140,9 @@ def revoke_account_refresh_session(session: Session, token: str | None) -> None:
             .where(AccountRefreshSession.session_id == session_id)
             .with_for_update()
         ).scalars())
+        if not any(row.token_hash == _hash_token(token) for row in records):
+            session.rollback()
+            return
         for row in records:
             if row.revoked_at is None:
                 row.revoked_at = now

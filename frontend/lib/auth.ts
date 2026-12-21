@@ -84,7 +84,7 @@ export function clearAccessToken(): void {
 }
 
 function normalizeApiUrl(apiUrl: string): string {
-  return apiUrl.replace(/\\/+$/, "");
+  return apiUrl.replace(/\/+$/, "");
 }
 
 async function requestRefresh(apiUrl: string, startingGeneration: number): Promise<string | null> {

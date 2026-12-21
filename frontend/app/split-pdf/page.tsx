@@ -373,7 +373,7 @@ export default function SplitPDF() {
                     {fileName}
                   </p>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {fileSizeMb ? `${fileSizeMb} MB` : "PDF file"} Â· Ready
+                    {fileSizeMb ? `${fileSizeMb} MB` : "PDF file"} · Ready
                   </p>
                 </div>
 
@@ -420,7 +420,7 @@ export default function SplitPDF() {
                 File
               </p>
               <p className="mt-1 truncate text-sm font-semibold text-slate-900">
-                {workspaceFile ? "1 PDF" : "â€”"}
+                {workspaceFile ? "1 PDF" : "—"}
               </p>
             </div>
 
@@ -429,7 +429,7 @@ export default function SplitPDF() {
                 Status
               </p>
               <p className="mt-1 text-sm font-semibold text-slate-900">
-                {loading ? "Splittingâ€¦" : workspaceFile ? "Ready" : "Waiting"}
+                {loading ? "Splitting…" : workspaceFile ? "Ready" : "Waiting"}
               </p>
             </div>
           </div>
@@ -441,7 +441,7 @@ export default function SplitPDF() {
               disabled={!workspaceFile || loading}
               className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-primary-dark disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none"
             >
-              {loading ? "Splittingâ€¦" : "Split PDF"}
+              {loading ? "Splitting…" : "Split PDF"}
             </button>
 
             <div className="mt-3 flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs leading-4 text-slate-600">

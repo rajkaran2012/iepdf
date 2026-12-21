@@ -35,10 +35,12 @@ export default function Navbar() {
     const authNotice = params.get("auth_notice");
 
     if (authNotice === "signed-in") {
-      setNotice({
-        kind: "success",
-        message: "You’re signed in. Welcome to iePDF.",
-      });
+      const timeout = window.setTimeout(() => {
+        setNotice({
+          kind: "success",
+          message: "You’re signed in. Welcome to iePDF.",
+        });
+      }, 0);
       params.delete("auth_notice");
       const query = params.toString();
       window.history.replaceState(
@@ -46,6 +48,7 @@ export default function Navbar() {
         "",
         query ? `${pathname}?${query}` : pathname
       );
+      return () => window.clearTimeout(timeout);
     }
   }, [pathname]);
 

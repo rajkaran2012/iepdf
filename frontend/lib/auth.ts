@@ -151,11 +151,14 @@ export async function initializeAuth(apiUrl: string): Promise<void> {
 
 export async function signOut(apiUrl: string): Promise<void> {
   try {
-    await fetch(`${normalizeApiUrl(apiUrl)}/accounts/logout`, {
+    const response = await fetch(`${normalizeApiUrl(apiUrl)}/accounts/logout`, {
       method: "POST",
       credentials: "include",
       cache: "no-store",
     });
+    if (!response.ok) {
+      throw new Error("The server could not confirm sign-out.");
+    }
   } finally {
     clearAccessToken();
   }

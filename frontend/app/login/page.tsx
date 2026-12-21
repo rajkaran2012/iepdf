@@ -81,7 +81,7 @@ export default function LoginPage() {
       }
 
       setPassword("");
-      router.push("/");
+      router.push("/?auth_notice=signed-in");
     } catch {
       if (loginTokenSet) {
         try {

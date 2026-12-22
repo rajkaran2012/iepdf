@@ -69,16 +69,10 @@ export default function LoginPage() {
       setAccessToken(data.access_token, data.expires_in);
       loginTokenSet = true;
 
-      // Confirm the backend-resolved entitlement before completing login.
-      const accountPlan = await getAccountPlan(API_URL);
-      if (accountPlan.plan_id !== "paid") {
-        await signOut(API_URL);
-        setState("error");
-        setMessage(
-          "Your account is verified, but Paid access has not been activated. Please contact support."
-        );
-        return;
-      }
+      // Resolve the server-side plan before completing login.
+      // Both Free and manually activated Paid accounts may sign in.
+      // The backend enforces the limits associated with the returned plan.
+      await getAccountPlan(API_URL);
 
       setPassword("");
       router.push("/?auth_notice=signed-in");

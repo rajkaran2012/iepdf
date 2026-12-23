@@ -1,5 +1,5 @@
 import { convert } from "docx-to-pdf-wasm";
-import { inflateSync } from "fflate";
+import { Inflate } from "fflate";
 import { API_URL } from "@/lib/api";
 import { getAccessToken, initializeAuth } from "@/lib/auth";
 import { getAnonymousAccessToken } from "@/lib/anonymousAuth";
@@ -128,21 +128,51 @@ export function validateDocxArchive(bytes: Uint8Array) {
     if (/vbaProject\.bin$/i.test(name)) {
       throw new Error("Macro-enabled Word documents are not supported.");
     }
+    const maxExpandedBytes = 250 * 1024 * 1024;
+    const remainingBudget = maxExpandedBytes - expandedBytes;
+    if (
+      uncompressed > remainingBudget ||
+      (compressed === 0 ? uncompressed > 0 : uncompressed / compressed > 200)
+    ) {
+      throw new Error("The DOCX package expands beyond the safe processing limit.");
+    }
+
     const compressedData = bytes.subarray(localDataStart, localDataStart + compressed);
     let uncompressedData: Uint8Array;
-    try {
-      uncompressedData = method === 0 ? compressedData : inflateSync(compressedData);
-    } catch {
-      throw new Error("The DOCX package contains a corrupted ZIP entry.");
+    if (method === 0) {
+      uncompressedData = compressedData;
+    } else {
+      const chunks: Uint8Array[] = [];
+      let actualSize = 0;
+      let exceededDeclaredSize = false;
+      const inflater = new Inflate((chunk) => {
+        actualSize += chunk.length;
+        if (actualSize > uncompressed || actualSize > remainingBudget) {
+          exceededDeclaredSize = true;
+          throw new Error("The DOCX package expands beyond the safe processing limit.");
+        }
+        chunks.push(chunk);
+      });
+      try {
+        inflater.push(compressedData, true);
+      } catch {
+        if (exceededDeclaredSize) {
+          throw new Error("The DOCX package expands beyond the safe processing limit.");
+        }
+        throw new Error("The DOCX package contains a corrupted ZIP entry.");
+      }
+      uncompressedData = new Uint8Array(actualSize);
+      let outputOffset = 0;
+      for (const chunk of chunks) {
+        uncompressedData.set(chunk, outputOffset);
+        outputOffset += chunk.length;
+      }
     }
     if (uncompressedData.length !== uncompressed || crc32(uncompressedData) !== expectedCrc) {
       throw new Error("The DOCX package contains a ZIP entry with invalid size or checksum.");
     }
     names.add(name);
-    expandedBytes += uncompressed;
-    if (expandedBytes > 250 * 1024 * 1024 || (compressed > 0 && uncompressed / compressed > 200)) {
-      throw new Error("The DOCX package expands beyond the safe processing limit.");
-    }
+    expandedBytes += uncompressedData.length;
     cursor = nextEntry;
   }
   if (cursor !== centralOffset + centralSize) {

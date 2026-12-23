@@ -73,7 +73,25 @@ export function validateDocxArchive(bytes: Uint8Array) {
     ) {
       throw new Error("The DOCX package uses encryption or unsupported ZIP extensions.");
     }
+    const localNameLength = view.getUint16(localHeaderOffset + 26, true);
+    const localExtraLength = view.getUint16(localHeaderOffset + 28, true);
+    const localNameStart = localHeaderOffset + 30;
+    const localNameEnd = localNameStart + localNameLength;
+    const localDataStart = localNameEnd + localExtraLength;
+    if (
+      localNameEnd > centralOffset || localDataStart > centralOffset ||
+      localDataStart + compressed > centralOffset ||
+      view.getUint16(localHeaderOffset + 6, true) !== flags ||
+      view.getUint16(localHeaderOffset + 8, true) !== view.getUint16(cursor + 10, true) ||
+      localNameLength !== nameLength
+    ) {
+      throw new Error("The DOCX package contains inconsistent ZIP entry headers.");
+    }
     const name = new TextDecoder().decode(bytes.slice(nameStart, nameEnd));
+    const localName = new TextDecoder().decode(bytes.slice(localNameStart, localNameEnd));
+    if (localName !== name) {
+      throw new Error("The DOCX package contains inconsistent ZIP entry filenames.");
+    }
     const unixMode = (externalAttributes >>> 16) & 0xffff;
     if (
       !name || name.startsWith("/") || name.includes(String.fromCharCode(92)) ||

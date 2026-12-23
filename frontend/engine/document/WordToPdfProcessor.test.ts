@@ -37,6 +37,15 @@ describe("DOCX archive security validation", () => {
     expect(() => validateDocxArchive(bytes)).toThrow(/unsafe file path/);
   });
 
+
+  it("rejects Windows-style traversal paths", () => {
+    const bytes = zipSync({
+      ...validParts,
+      "word\\..\\outside.txt": new TextEncoder().encode("unsafe"),
+    });
+    expect(() => validateDocxArchive(bytes)).toThrow(/unsafe or duplicate file path/);
+  });
+
   it("rejects highly compressed archive entries", () => {
     const bytes = zipSync({
       ...validParts,

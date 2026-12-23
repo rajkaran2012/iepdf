@@ -52,6 +52,13 @@ export function groupTextIntoLines(items: TextItem[]) {
     .map(([, line]) => line.sort((a, b) => (a.transform?.[4] ?? 0) - (b.transform?.[4] ?? 0)));
 }
 
+export function shouldUseOcrForPage(items: TextItem[], hasImageContent: boolean) {
+  const textLength = items.reduce((total, item) => total + (item.str?.trim().length ?? 0), 0);
+  // A page with a large scanned image and only a few selectable characters is
+  // usually a mixed scan; OCR the rendered page to avoid silently losing it.
+  return textLength === 0 || (hasImageContent && textLength < 80);
+}
+
 export function needsSpaceBetweenTextItems(previous: TextItem, current: TextItem) {
   const previousEnd = (previous.transform?.[4] ?? 0) + (previous.width ?? 0);
   const nextStart = current.transform?.[4] ?? previousEnd;
@@ -196,9 +203,19 @@ export class PdfToWordProcessor {
         });
 
         const content = await page.getTextContent();
-        const lines = groupTextIntoLines(content.items as TextItem[]);
+        const items = content.items as TextItem[];
+        const lines = groupTextIntoLines(items);
+        const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+        const operatorList = await page.getOperatorList();
+        const imageOperators = new Set([
+          pdfjs.OPS.paintImageXObject,
+          pdfjs.OPS.paintInlineImageXObject,
+          pdfjs.OPS.paintJpegXObject,
+        ]);
+        const hasImageContent = operatorList.fnArray.some((operator) => imageOperators.has(operator));
+        const useOcr = shouldUseOcrForPage(items, hasImageContent);
 
-        if (lines.length > 0) {
+        if (lines.length > 0 && !useOcr) {
           lines.forEach((line, index) => {
             const paragraph = makeParagraph(line, 0, index);
             if (paragraph) pageChildren.push(paragraph);
@@ -225,7 +242,7 @@ export class PdfToWordProcessor {
             warnings.push(`Page ${pageNumber} did not contain recognizable text.`);
           }
         } else {
-          warnings.push(`Page ${pageNumber} appears to be scanned; OCR was disabled.`);
+          warnings.push(`Page ${pageNumber} contains scanned content; OCR was disabled, so some text may be missing.`);
         }
         if (pageChildren.length > 0) {
           sections.push({

@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { zipSync } from "fflate";
 import ToolLayout from "@/components/layout/ToolLayout";
+import useToast from "@/hooks/useToast";
 import { getEffectivePlan } from "@/lib/effectivePlan";
 import { reserveBrowserTask } from "@/lib/taskReservation";
 import { PdfToWordProcessor } from "@/engine/document/PdfToWordProcessor";
@@ -53,6 +54,7 @@ function downloadFile(file: File) {
 
 export default function DocumentConversionWorkspace({ mode }: { mode: Mode }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const toast = useToast();
   const cancelledRef = useRef(false);
   const [files, setFiles] = useState<WorkspaceFile[]>([]);
   const [busy, setBusy] = useState(false);
@@ -98,7 +100,7 @@ export default function DocumentConversionWorkspace({ mode }: { mode: Mode }) {
         password: "",
       }))]);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Unable to add these files.");
+      toast.error({ title: "Unable to add files", message: error instanceof Error ? error.message : "Unable to add these files." });
     }
     if (inputRef.current) inputRef.current.value = "";
   };
@@ -163,7 +165,7 @@ export default function DocumentConversionWorkspace({ mode }: { mode: Mode }) {
         }
       }
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Unable to reserve this conversion task.");
+      toast.error({ title: "Conversion could not start", message: error instanceof Error ? error.message : "Unable to reserve this conversion task." });
     } finally {
       setBusy(false);
     }

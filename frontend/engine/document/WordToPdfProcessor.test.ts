@@ -84,7 +84,10 @@ describe("DOCX archive security validation", () => {
     const bytes = zipSync(validParts);
     const central = findSignature(bytes, 0x02014b50);
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    view.setUint32(central + 16, view.getUint32(central + 16, true) ^ 0xffffffff, true);
+    const corruptedCrc = view.getUint32(central + 16, true) ^ 0xffffffff;
+    view.setUint32(central + 16, corruptedCrc, true);
+    const local = findSignature(bytes, 0x04034b50);
+    view.setUint32(local + 14, corruptedCrc, true);
     expect(() => validateDocxArchive(bytes)).toThrow(/checksum/);
   });
 

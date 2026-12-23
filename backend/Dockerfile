@@ -7,6 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        libreoffice-writer \
+       bubblewrap \
        ghostscript \
        poppler-utils \
        fonts-liberation \

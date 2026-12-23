@@ -46,6 +46,15 @@ describe("DOCX archive security validation", () => {
     expect(() => validateDocxArchive(bytes)).toThrow(/unsafe or duplicate file path/);
   });
 
+  it("rejects local ZIP filenames that disagree with the central directory", () => {
+    const bytes = zipSync(validParts);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const localNameLength = view.getUint16(26, true);
+    expect(localNameLength).toBeGreaterThan(0);
+    bytes[30] = bytes[30] === 0x58 ? 0x59 : 0x58;
+    expect(() => validateDocxArchive(bytes)).toThrow(/inconsistent ZIP entry filenames/);
+  });
+
   it("rejects highly compressed archive entries", () => {
     const bytes = zipSync({
       ...validParts,

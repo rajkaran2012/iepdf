@@ -72,6 +72,24 @@ describe("DOCX archive security validation", () => {
     expect(() => validateDocxArchive(bytes)).toThrow(/inconsistent ZIP entry filenames/);
   });
 
+  it("rejects ZIP entries that reuse an overlapping local-file range", () => {
+    const bytes = zipSync(validParts);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const endRecord = findSignature(bytes, 0x06054b50);
+    const entryCount = view.getUint16(endRecord + 10, true);
+    const centralOffset = view.getUint32(endRecord + 16, true);
+    expect(entryCount).toBeGreaterThanOrEqual(2);
+
+    const firstLocalOffset = view.getUint32(centralOffset + 42, true);
+    const firstNameLength = view.getUint16(centralOffset + 28, true);
+    const firstExtraLength = view.getUint16(centralOffset + 30, true);
+    const secondCentral = centralOffset + 46 + firstNameLength + firstExtraLength +
+      view.getUint16(centralOffset + 32, true);
+    view.setUint32(secondCentral + 42, firstLocalOffset, true);
+
+    expect(() => validateDocxArchive(bytes)).toThrow(/overlapping ZIP entries/);
+  });
+
   it("rejects highly compressed archive entries", () => {
     const bytes = zipSync({
       ...validParts,

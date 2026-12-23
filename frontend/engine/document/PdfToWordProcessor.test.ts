@@ -7,6 +7,9 @@ vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
 }));
 
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { createWorker } from "tesseract.js";
+
+vi.mock("tesseract.js", () => ({ createWorker: vi.fn() }));
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
 import { buildPdfWordDocument, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips } from "./PdfToWordProcessor";
@@ -113,5 +116,48 @@ describe("PDF input and password handling", () => {
 
     await expect(new PdfToWordProcessor().convert(file, { password: "wrong" }))
       .rejects.toThrow(/password is incorrect/);
+  });
+});
+
+describe("scanned PDF OCR conversion", () => {
+  it("recognizes a page with no selectable text and includes OCR text in the DOCX", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({ items: [] })),
+      render: vi.fn(() => ({ promise: Promise.resolve() })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+    const worker = {
+      recognize: vi.fn(async () => ({ data: { text: "Scanned invoice text" } })),
+      terminate: vi.fn(async () => undefined),
+    };
+    vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => ({
+        width: 0,
+        height: 0,
+        getContext: vi.fn(() => ({})),
+      })),
+    });
+
+    try {
+      const file = new File(["%PDF-1.7 fixture"], "scan.pdf");
+      const result = await new PdfToWordProcessor().convert(file, { ocrLanguage: "eng" });
+      const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
+      const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+      expect(result.ocrPages).toEqual([1]);
+      expect(xml).toContain("Scanned invoice text");
+      expect(worker.recognize).toHaveBeenCalledTimes(1);
+      expect(worker.terminate).toHaveBeenCalledTimes(1);
+      expect(pdf.destroy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

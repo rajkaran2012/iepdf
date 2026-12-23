@@ -238,11 +238,11 @@ export class PdfToWordProcessor {
             ocrPages.push(pageNumber);
             const existingText = new Set(
               lines.map((line) =>
-                line.map((item) => item.str ?? "").join(" ").replace(/\\s+/g, " ").trim().toLocaleLowerCase(),
+                line.map((item) => item.str ?? "").join(" ").replace(/\s+/g, " ").trim().toLocaleLowerCase(),
               ),
             );
-            recognized.split(/\\r?\\n/).map((line) => line.trim()).filter(Boolean).forEach((line) => {
-              const comparable = line.replace(/\\s+/g, " ").trim().toLocaleLowerCase();
+            recognized.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).forEach((line) => {
+              const comparable = line.replace(/\s+/g, " ").trim().toLocaleLowerCase();
               if (!comparable || existingText.has(comparable)) return;
               existingText.add(comparable);
               pageChildren.push(new Paragraph({

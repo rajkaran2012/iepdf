@@ -1,11 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { zipSync } from "fflate";
-import { validateDocxArchive } from "./WordToPdfProcessor";
+
+const convertMock = vi.hoisted(() => vi.fn());
+vi.mock("docx-to-pdf-wasm", () => ({ convert: convertMock }));
+
+import { WordToPdfProcessor, validateDocxArchive } from "./WordToPdfProcessor";
 
 const validParts = {
   "[Content_Types].xml": new TextEncoder().encode("<Types/>"),
   "word/document.xml": new TextEncoder().encode("<document/>"),
 };
+
+function createDocxFile(name = "sample.docx") {
+  return new File([zipSync(validParts)], name, {
+    type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  });
+}
 
 describe("DOCX archive security validation", () => {
   it("accepts a structurally valid DOCX package", () => {
@@ -37,7 +47,6 @@ describe("DOCX archive security validation", () => {
     expect(() => validateDocxArchive(bytes)).toThrow(/unsafe or duplicate file path/);
   });
 
-
   it("rejects Windows-style traversal paths", () => {
     const bytes = zipSync({
       ...validParts,
@@ -61,5 +70,31 @@ describe("DOCX archive security validation", () => {
       "word/large.xml": new TextEncoder().encode("A".repeat(400_000)),
     });
     expect(() => validateDocxArchive(bytes)).toThrow(/safe processing limit/);
+  });
+});
+
+describe("WordToPdfProcessor DOCX conversion pipeline", () => {
+  it("loads the local WASM engine and returns a validated PDF", async () => {
+    const pdfBytes = new TextEncoder().encode("%PDF-1.7\\nfixture");
+    convertMock.mockResolvedValueOnce(pdfBytes);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      new Response(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]), { status: 200 }),
+    ));
+
+    const result = await new WordToPdfProcessor().convert(createDocxFile("report.docx"));
+
+    expect(convertMock).toHaveBeenCalledOnce();
+    expect(result.sourceName).toBe("report.docx");
+    expect(result.file.name).toBe("report.pdf");
+    expect(result.file.type).toBe("application/pdf");
+    expect(new TextDecoder().decode(new Uint8Array(await result.file.arrayBuffer()))).toMatch(/^%PDF-/);
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects output that does not have a PDF signature", async () => {
+    convertMock.mockResolvedValueOnce(new TextEncoder().encode("not a PDF"));
+    await expect(new WordToPdfProcessor().convert(createDocxFile("broken.docx")))
+      .rejects.toThrow(/did not produce a valid PDF/);
+    vi.unstubAllGlobals();
   });
 });

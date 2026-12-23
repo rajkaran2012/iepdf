@@ -34,7 +34,7 @@ describe("DOCX archive security validation", () => {
       ...validParts,
       "../outside.txt": new TextEncoder().encode("unsafe"),
     });
-    expect(() => validateDocxArchive(bytes)).toThrow(/unsafe file path/);
+    expect(() => validateDocxArchive(bytes)).toThrow(/unsafe or duplicate file path/);
   });
 
 

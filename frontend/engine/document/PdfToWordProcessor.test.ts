@@ -4,7 +4,7 @@ import { PdfToWordProcessor } from "./PdfToWordProcessor";
 vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   GlobalWorkerOptions: {},
   getDocument: vi.fn(),
-  OPS: { paintImageXObject: 1, paintInlineImageXObject: 2, paintJpegXObject: 3 },
+  OPS: { paintImageXObject: 1, paintInlineImageXObject: 2 },
 }));
 
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -302,7 +302,7 @@ describe("mixed scanned page OCR detection", () => {
     expect(shouldUseOcrForPage([{ str: "Page 1", transform: [1, 0, 0, 12, 10, 10] }], true)).toBe(true);
   });
 
-  it("uses OCR when a mixed scanned page contains a JPEG image operator", async () => {
+  it("uses OCR when a mixed scanned page contains an image operator", async () => {
     const page = {
       getViewport: vi.fn(() => ({ width: 612, height: 792 })),
       getTextContent: vi.fn(async () => ({
@@ -311,7 +311,7 @@ describe("mixed scanned page OCR detection", () => {
         ],
       })),
       render: vi.fn(() => ({ promise: Promise.resolve() })),
-      getOperatorList: vi.fn(async () => ({ fnArray: [3] })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [1] })),
     };
     const pdf = {
       numPages: 1,

@@ -162,6 +162,7 @@ export class WordToPdfProcessor {
       message: "Converting DOCX locally in your browser",
     });
     const bytes = new Uint8Array(await file.arrayBuffer());
+    validateDocxArchive(bytes);
     const result = await convert(wasmModule, bytes);
     return {
       sourceName: file.name,

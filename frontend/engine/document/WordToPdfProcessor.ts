@@ -76,7 +76,7 @@ export function validateDocxArchive(bytes: Uint8Array) {
     const name = new TextDecoder().decode(bytes.slice(nameStart, nameEnd));
     const unixMode = (externalAttributes >>> 16) & 0xffff;
     if (
-      !name || name.startsWith("/") || name.includes("\\\\") ||
+      !name || name.startsWith("/") || name.includes(String.fromCharCode(92)) ||
       /^[a-z]:/i.test(name) || name.split("/").includes("..") ||
       (unixMode & 0xf000) === 0xa000 || names.has(name)
     ) {

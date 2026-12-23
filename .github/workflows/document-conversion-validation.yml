@@ -66,3 +66,39 @@ jobs:
         env:
           DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/iepdf_test
           PYTHONPATH: .
+
+  docker-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend Docker image
+        run: docker build -t iepdf-backend-integration -f backend/Dockerfile backend
+      - name: Verify system tools and real DOC conversion in sandbox
+        run: |
+          docker run --rm --entrypoint sh iepdf-backend-integration -ec '
+            command -v soffice
+            command -v bwrap
+            command -v gs
+            command -v pdftoppm
+
+            work="$(mktemp -d /tmp/iepdf-doc-test-XXXXXX)"
+            trap "rm -rf \"$work\"" EXIT
+            mkdir -p "$work/output" "$work/profile"
+
+            cat > "$work/fixture.rtf" <<'"'"'RTF'"'"'
+            {\rtf1\ansi\deff0 {\fonttbl {\f0 Liberation Serif;}}\f0\fs24 iePDF legacy DOC integration fixture.}
+            RTF
+
+            soffice --headless --nologo --nodefault --nolockcheck --norestore \
+              --convert-to doc --outdir "$work" "$work/fixture.rtf"
+            test -s "$work/fixture.doc"
+
+            bwrap --unshare-net --ro-bind / / --dev /dev --proc /proc \
+              --tmpfs /tmp --bind "$work" "$work" --chdir "$work" \
+              soffice --headless --nologo --nodefault --nolockcheck --norestore \
+              "-env:UserInstallation=file://$work/profile" \
+              --convert-to pdf:writer_pdf_Export --outdir "$work/output" "$work/fixture.doc"
+
+            test -s "$work/output/fixture.pdf"
+            python -c "from pypdf import PdfReader; p=PdfReader(\"$work/output/fixture.pdf\", strict=True); assert len(p.pages) > 0; print(\"Legacy DOC sandbox conversion passed\")"
+          '

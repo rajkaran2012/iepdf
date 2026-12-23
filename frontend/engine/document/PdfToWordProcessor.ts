@@ -65,6 +65,12 @@ function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number) {
 
 async function loadPdf(bytes: Uint8Array, password?: string) {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  if (typeof window !== "undefined") {
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+      "pdfjs-dist/legacy/build/pdf.worker.mjs",
+      import.meta.url,
+    ).toString();
+  }
   const task = pdfjs.getDocument({ data: bytes, ...(password ? { password } : {}) });
   const pdf = await task.promise;
   return { pdf, task };
@@ -94,6 +100,9 @@ export class PdfToWordProcessor {
     if (file.size === 0) throw new Error("The selected PDF is empty.");
 
     const bytes = new Uint8Array(await file.arrayBuffer());
+    if (new TextDecoder("ascii").decode(bytes.slice(0, 5)) !== "%PDF-") {
+      throw new Error("The selected file does not contain a valid PDF signature.");
+    }
     const { pdf, task } = await loadPdf(bytes, options.password);
     const children: Paragraph[] = [];
     const ocrPages: number[] = [];
@@ -170,7 +179,6 @@ export class PdfToWordProcessor {
       };
     } finally {
       await pdf.destroy();
-      await task.destroy().catch(() => undefined);
     }
   }
 }

@@ -47,33 +47,40 @@ export function groupTextIntoLines(items: TextItem[]) {
     .map(([, line]) => line.sort((a, b) => (a.transform?.[4] ?? 0) - (b.transform?.[4] ?? 0)));
 }
 
+export function needsSpaceBetweenTextItems(previous: TextItem, current: TextItem) {
+  const previousEnd = (previous.transform?.[4] ?? 0) + (previous.width ?? 0);
+  const nextStart = current.transform?.[4] ?? previousEnd;
+  const fontSize = Math.abs(current.transform?.[3] ?? 11);
+  const value = current.str ?? "";
+  return nextStart - previousEnd > Math.max(1, fontSize * 0.15) && !/^[,.;:!?%)\\]}]/.test(value);
+}
+
 function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number) {
   const text = line.reduce((result, item, index) => {
     const value = item.str ?? "";
     if (!value) return result;
     if (index === 0 || !result) return value;
-    const previous = line[index - 1];
-    const previousEnd = (previous.transform?.[4] ?? 0) + (previous.width ?? 0);
-    const nextStart = item.transform?.[4] ?? previousEnd;
-    const fontSize = Math.abs(item.transform?.[3] ?? 11);
-    const needsSpace = nextStart - previousEnd > Math.max(1, fontSize * 0.15);
-    return result + (needsSpace && !/^[,.;:!?%)\\]}]/.test(value) ? " " : "") + value;
+    return result + (needsSpaceBetweenTextItems(line[index - 1], item) ? " " : "") + value;
   }, "").replace(/\s+/g, " ").trim();
   if (!text) return null;
   const sizes = line.map((item) => Math.abs(item.transform?.[3] ?? 11)).filter(Number.isFinite);
   const fontSize = sizes.length ? Math.max(...sizes) : 11;
   const heading = fontSize >= 18 ? HeadingLevel.HEADING_1 : fontSize >= 14 ? HeadingLevel.HEADING_2 : undefined;
-  const children = line
-    .filter((item) => Boolean(item.str))
-    .map((item) => {
-      const itemSize = Math.abs(item.transform?.[3] ?? fontSize);
-      return new TextRun({
-        text: item.str ?? "",
-        bold: /bold|black|demi/i.test(item.fontName ?? ""),
-        italics: /italic|oblique/i.test(item.fontName ?? ""),
-        size: Math.max(18, Math.min(48, Math.round(itemSize * 2))),
-      });
-    });
+  const visibleItems = line.filter((item) => Boolean(item.str));
+  const children = visibleItems.flatMap((item, index) => {
+    const itemSize = Math.abs(item.transform?.[3] ?? fontSize);
+    const runs: TextRun[] = [];
+    if (index > 0 && needsSpaceBetweenTextItems(visibleItems[index - 1], item)) {
+      runs.push(new TextRun({ text: " " }));
+    }
+    runs.push(new TextRun({
+      text: item.str ?? "",
+      bold: /bold|black|demi/i.test(item.fontName ?? ""),
+      italics: /italic|oblique/i.test(item.fontName ?? ""),
+      size: Math.max(18, Math.min(48, Math.round(itemSize * 2))),
+    }));
+    return runs;
+  });
   return new Paragraph({
     heading,
     spacing: { after: 100 },

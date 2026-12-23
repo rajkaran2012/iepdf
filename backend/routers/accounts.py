@@ -315,7 +315,7 @@ def login_account(
 class ReserveTaskRequest(BaseModel):
     """Browser-side task reservation; the server resolves plan and limits."""
     model_config = ConfigDict(extra="forbid")
-    tool_id: Literal["merge", "split", "compress", "pdf-to-jpg", "jpg-to-pdf"]
+    tool_id: Literal["merge", "split", "compress", "pdf-to-jpg", "jpg-to-pdf", "pdf-to-word", "word-to-pdf"]
 
 
 class AnonymousRefreshRequest(BaseModel):
@@ -426,7 +426,7 @@ def get_anonymous_plan(
         raise HTTPException(status_code=403, detail="This endpoint is reserved for anonymous visitors.")
 
     tools: dict[str, dict[str, int]] = {}
-    for tool_id in ("merge", "split", "compress", "pdf-to-jpg", "jpg-to-pdf"):
+    for tool_id in ("merge", "split", "compress", "pdf-to-jpg", "jpg-to-pdf", "pdf-to-word", "word-to-pdf"):
         limit = effective_visitor_tool_limit(visitor, tool_id)
         tools[tool_id] = {
             "min_files": limit.min_files,

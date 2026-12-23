@@ -178,7 +178,7 @@ export type AccountPlan = {
   show_ads: boolean;
   watermark_enabled: boolean;
   priority_eligible: boolean;
-  tools: Record<"merge" | "split" | "compress" | "pdf-to-jpg" | "jpg-to-pdf", AccountToolLimit>;
+  tools: Record<"merge" | "split" | "compress" | "pdf-to-jpg" | "jpg-to-pdf" | "pdf-to-word" | "word-to-pdf", AccountToolLimit>;
 };
 
 export async function getAccountPlan(apiUrl: string): Promise<AccountPlan> {

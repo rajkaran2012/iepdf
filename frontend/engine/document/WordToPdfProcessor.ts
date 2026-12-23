@@ -151,6 +151,12 @@ export class WordToPdfProcessor {
       };
     }
 
+    // Validate the untrusted ZIP package before loading the conversion runtime.
+    // This rejects malformed archives and macro-enabled packages as early as possible.
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (options.signal?.aborted) throw new DOMException("Conversion cancelled.", "AbortError");
+    validateDocxArchive(bytes);
+
     options.onProgress?.({
       phase: "loading-engine",
       percent: 0,
@@ -163,8 +169,6 @@ export class WordToPdfProcessor {
       percent: 20,
       message: "Converting DOCX locally in your browser",
     });
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    validateDocxArchive(bytes);
     const result = await convert(wasmModule, bytes);
     return {
       sourceName: file.name,

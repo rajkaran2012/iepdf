@@ -203,7 +203,7 @@ export class WordToPdfProcessor {
       const token = getAccessToken() ?? await getAnonymousAccessToken();
       const form = new FormData();
       form.append("file", file, file.name);
-      const response = await fetch(`${API_URL.replace(/\\/+$/, "")}/word-to-pdf`, {
+      const response = await fetch(`${API_URL.replace(/\/+$/, "")}/word-to-pdf`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
         body: form,

@@ -25,6 +25,7 @@ type TextItem = {
   str?: string;
   transform?: number[];
   fontName?: string;
+  width?: number;
 };
 
 type OcrWorker = {
@@ -47,7 +48,17 @@ function groupTextIntoLines(items: TextItem[]) {
 }
 
 function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number) {
-  const text = line.map((item) => item.str ?? "").join("").replace(/\s+/g, " ").trim();
+  const text = line.reduce((result, item, index) => {
+    const value = item.str ?? "";
+    if (!value) return result;
+    if (index === 0 || !result) return value;
+    const previous = line[index - 1];
+    const previousEnd = (previous.transform?.[4] ?? 0) + (previous.width ?? 0);
+    const nextStart = item.transform?.[4] ?? previousEnd;
+    const fontSize = Math.abs(item.transform?.[3] ?? 11);
+    const needsSpace = nextStart - previousEnd > Math.max(1, fontSize * 0.15);
+    return result + (needsSpace && !/^[,.;:!?%)\\]}]/.test(value) ? " " : "") + value;
+  }, "").replace(/\s+/g, " ").trim();
   if (!text) return null;
   const sizes = line.map((item) => Math.abs(item.transform?.[3] ?? 11)).filter(Number.isFinite);
   const fontSize = sizes.length ? Math.max(...sizes) : 11;

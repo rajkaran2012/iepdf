@@ -17,6 +17,14 @@ function createDocxFile(name = "sample.docx") {
   });
 }
 
+function findSignature(bytes: Uint8Array, signature: number): number {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let offset = 0; offset <= bytes.length - 4; offset += 1) {
+    if (view.getUint32(offset, true) === signature) return offset;
+  }
+  throw new Error("ZIP signature not found");
+}
+
 describe("DOCX archive security validation", () => {
   it("accepts a structurally valid DOCX package", () => {
     expect(() => validateDocxArchive(zipSync(validParts))).not.toThrow();
@@ -70,6 +78,32 @@ describe("DOCX archive security validation", () => {
       "word/large.xml": new TextEncoder().encode("A".repeat(400_000)),
     });
     expect(() => validateDocxArchive(bytes)).toThrow(/safe processing limit/);
+  });
+
+  it("rejects a ZIP entry with a corrupted CRC", () => {
+    const bytes = zipSync(validParts);
+    const central = findSignature(bytes, 0x02014b50);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    view.setUint32(central + 16, view.getUint32(central + 16, true) ^ 0xffffffff, true);
+    expect(() => validateDocxArchive(bytes)).toThrow(/checksum/);
+  });
+
+  it("rejects an EOCD comment length that extends beyond the archive", () => {
+    const bytes = zipSync(validParts);
+    const endRecord = findSignature(bytes, 0x06054b50);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    view.setUint16(endRecord + 20, 1, true);
+    expect(() => validateDocxArchive(bytes)).toThrow(/end record/);
+  });
+
+  it("rejects unsupported ZIP compression methods", () => {
+    const bytes = zipSync(validParts);
+    const central = findSignature(bytes, 0x02014b50);
+    const local = findSignature(bytes, 0x04034b50);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    view.setUint16(central + 10, 99, true);
+    view.setUint16(local + 8, 99, true);
+    expect(() => validateDocxArchive(bytes)).toThrow(/unsupported ZIP extensions/);
   });
 });
 

@@ -24,9 +24,12 @@ export type PdfToWordResult = {
 type TextItem = {
   str?: string;
   transform?: number[];
-  width?: number;
   fontName?: string;
-  hasEOL?: boolean;
+};
+
+type OcrWorker = {
+  recognize(image: HTMLCanvasElement): Promise<{ data: { text: string } }>;
+  terminate(): Promise<unknown>;
 };
 
 function groupTextIntoLines(items: TextItem[]) {
@@ -45,6 +48,7 @@ function groupTextIntoLines(items: TextItem[]) {
 
 function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number) {
   const text = line.map((item) => item.str ?? "").join(" ").replace(/\s+/g, " ").trim();
+  if (!text) return null;
   const sizes = line.map((item) => Math.abs(item.transform?.[3] ?? 11)).filter(Number.isFinite);
   const fontSize = sizes.length ? Math.max(...sizes) : 11;
   const isBold = line.some((item) => /bold|black|demi/i.test(item.fontName ?? ""));
@@ -73,24 +77,35 @@ async function loadPdf(bytes: Uint8Array, password?: string) {
   }
   const task = pdfjs.getDocument({ data: bytes, ...(password ? { password } : {}) });
   const pdf = await task.promise;
-  return { pdf, task };
+  return pdf;
 }
 
-async function recognizePage(page: import("pdfjs-dist").PDFPageProxy, language: string) {
+async function createLocalOcrWorker(language: string): Promise<OcrWorker> {
   const { createWorker } = await import("tesseract.js");
-  const worker = await createWorker(language);
+  return await createWorker(language, 1, {
+    workerPath: "/tesseract/worker.min.js",
+    langPath: "/tesseract/lang",
+    corePath: "/tesseract/core",
+    workerBlobURL: false,
+  }) as unknown as OcrWorker;
+}
+
+async function recognizePage(
+  page: import("pdfjs-dist").PDFPageProxy,
+  worker: OcrWorker,
+) {
+  const viewport = page.getViewport({ scale: 1.6 });
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("OCR canvas is unavailable in this browser.");
+  await page.render({ canvasContext: context, viewport }).promise;
   try {
-    const viewport = page.getViewport({ scale: 1.6 });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("OCR canvas is unavailable in this browser.");
-    await page.render({ canvasContext: context, viewport }).promise;
-    const result = await worker.recognize(canvas);
-    return String(result.data.text ?? "").trim();
+    return String((await worker.recognize(canvas)).data.text ?? "").trim();
   } finally {
-    await worker.terminate();
+    canvas.width = 0;
+    canvas.height = 0;
   }
 }
 
@@ -103,10 +118,11 @@ export class PdfToWordProcessor {
     if (new TextDecoder("ascii").decode(bytes.slice(0, 5)) !== "%PDF-") {
       throw new Error("The selected file does not contain a valid PDF signature.");
     }
-    const { pdf, task } = await loadPdf(bytes, options.password);
+    const pdf = await loadPdf(bytes, options.password);
     const children: Paragraph[] = [];
     const ocrPages: number[] = [];
     const warnings: string[] = [];
+    let ocrWorker: OcrWorker | null = null;
 
     try {
       for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
@@ -119,8 +135,7 @@ export class PdfToWordProcessor {
         });
 
         const content = await page.getTextContent();
-        const items = content.items as TextItem[];
-        const lines = groupTextIntoLines(items);
+        const lines = groupTextIntoLines(content.items as TextItem[]);
 
         if (lines.length > 0) {
           lines.forEach((line, index) => {
@@ -134,7 +149,10 @@ export class PdfToWordProcessor {
             total: pdf.numPages,
             message: `Recognizing scanned page ${pageNumber}`,
           });
-          const recognized = await recognizePage(page, options.ocrLanguage ?? "eng");
+          if (!ocrWorker) {
+            ocrWorker = await createLocalOcrWorker(options.ocrLanguage ?? "eng");
+          }
+          const recognized = await recognizePage(page, ocrWorker);
           if (recognized) {
             ocrPages.push(pageNumber);
             recognized.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).forEach((line, index) => {
@@ -144,7 +162,7 @@ export class PdfToWordProcessor {
               }));
             });
           } else {
-            warnings.push(`Page ${pageNumber} did not contain extractable text.`);
+            warnings.push(`Page ${pageNumber} did not contain recognizable text.`);
           }
         } else {
           warnings.push(`Page ${pageNumber} appears to be scanned; OCR was disabled.`);
@@ -174,10 +192,11 @@ export class PdfToWordProcessor {
         ocrPages,
         warnings: [
           ...warnings,
-          "PDF-to-Word conversion reconstructs editable text. Complex tables, floating objects, and exact page positioning may require manual adjustment.",
+          "This conversion reconstructs editable text and basic headings. Complex tables, embedded images, columns, headers, footers and exact page positioning may need manual correction.",
         ],
       };
     } finally {
+      if (ocrWorker) await ocrWorker.terminate();
       await pdf.destroy();
     }
   }

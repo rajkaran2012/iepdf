@@ -57,7 +57,7 @@ export function needsSpaceBetweenTextItems(previous: TextItem, current: TextItem
   const nextStart = current.transform?.[4] ?? previousEnd;
   const fontSize = Math.abs(current.transform?.[3] ?? 11);
   const value = current.str ?? "";
-  return nextStart - previousEnd > Math.max(1, fontSize * 0.15) && !/^[,.;:!?%)\\]}]/.test(value);
+  return nextStart - previousEnd > Math.max(1, fontSize * 0.15) && !",.;:!?%)]}".includes(value[0] ?? "");
 }
 
 function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number) {

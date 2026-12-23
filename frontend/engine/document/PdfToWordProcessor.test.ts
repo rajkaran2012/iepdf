@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips } from "./PdfToWordProcessor";
+import { Packer, Paragraph, TextRun } from "docx";
+import { unzipSync } from "fflate";
+import { buildPdfWordDocument, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -61,5 +63,25 @@ describe("PDF page dimension conversion", () => {
     expect(pdfPointsToDocxTwips(0)).toBe(12240);
     expect(pdfPointsToDocxTwips(10)).toBe(1440);
     expect(pdfPointsToDocxTwips(5000)).toBe(31680);
+  });
+});
+
+describe("PDF-to-Word DOCX output", () => {
+  it("writes editable text and the source page dimensions into the DOCX package", async () => {
+    const document = buildPdfWordDocument("fixture", [{
+      properties: {
+        page: {
+          size: { width: 12240, height: 15840 },
+          margin: { top: 720, right: 720, bottom: 720, left: 720 },
+        },
+      },
+      children: [new Paragraph({ children: [new TextRun({ text: "Editable fixture text" })] })],
+    }]);
+    const buffer = await Packer.toBuffer(document);
+    const entries = unzipSync(new Uint8Array(buffer));
+    const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+    expect(xml).toContain("Editable fixture text");
+    expect(xml).toMatch(/<w:pgSz[^>]*w:w="12240"[^>]*w:h="15840"/);
   });
 });

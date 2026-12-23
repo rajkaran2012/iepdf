@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { zipSync } from "fflate";
+import { validateDocxArchive } from "./WordToPdfProcessor";
+
+const validParts = {
+  "[Content_Types].xml": "<Types/>",
+  "word/document.xml": "<document/>",
+};
+
+describe("DOCX archive security validation", () => {
+  it("accepts a structurally valid DOCX package", () => {
+    expect(() => validateDocxArchive(zipSync(validParts))).not.toThrow();
+  });
+
+  it("rejects files that are not ZIP containers", () => {
+    expect(() => validateDocxArchive(new Uint8Array([1, 2, 3, 4]))).toThrow(/ZIP container/);
+  });
+
+  it("rejects ZIP files without a Word document part", () => {
+    const bytes = zipSync({ "[Content_Types].xml": "<Types/>" });
+    expect(() => validateDocxArchive(bytes)).toThrow(/not a valid Word DOCX/);
+  });
+
+  it("rejects macro-enabled packages", () => {
+    const bytes = zipSync({
+      ...validParts,
+      "word/vbaProject.bin": "macro payload",
+    });
+    expect(() => validateDocxArchive(bytes)).toThrow(/Macro-enabled/);
+  });
+
+  it("rejects unsafe archive paths", () => {
+    const bytes = zipSync({
+      ...validParts,
+      "../outside.txt": "unsafe",
+    });
+    expect(() => validateDocxArchive(bytes)).toThrow(/unsafe file path/);
+  });
+
+  it("rejects highly compressed archive entries", () => {
+    const bytes = zipSync({
+      ...validParts,
+      "word/large.xml": "A".repeat(400_000),
+    });
+    expect(() => validateDocxArchive(bytes)).toThrow(/safe processing limit/);
+  });
+});

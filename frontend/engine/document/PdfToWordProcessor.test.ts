@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupTextIntoLines } from "./PdfToWordProcessor";
+import { groupTextIntoLines, needsSpaceBetweenTextItems } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -23,5 +23,29 @@ describe("groupTextIntoLines", () => {
 
     expect(lines).toHaveLength(1);
     expect(lines[0].map((item) => item.str)).toEqual(["visible"]);
+  });
+});
+
+
+describe("PDF text spacing reconstruction", () => {
+  it("inserts a space when positioned text fragments have a visible gap", () => {
+    expect(needsSpaceBetweenTextItems(
+      { str: "Hello", transform: [1, 0, 0, 12, 10, 100], width: 25 },
+      { str: "world", transform: [1, 0, 0, 12, 40, 100], width: 28 },
+    )).toBe(true);
+  });
+
+  it("does not insert a space before punctuation", () => {
+    expect(needsSpaceBetweenTextItems(
+      { str: "Hello", transform: [1, 0, 0, 12, 10, 100], width: 25 },
+      { str: ",", transform: [1, 0, 0, 12, 40, 100], width: 3 },
+    )).toBe(false);
+  });
+
+  it("does not insert a space when fragments touch", () => {
+    expect(needsSpaceBetweenTextItems(
+      { str: "Hello", transform: [1, 0, 0, 12, 10, 100], width: 25 },
+      { str: "world", transform: [1, 0, 0, 12, 35.5, 100], width: 28 },
+    )).toBe(false);
   });
 });

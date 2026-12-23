@@ -136,6 +136,20 @@ async function recognizePage(
   }
 }
 
+type PdfWordSection = {
+  properties: {
+    page: {
+      size: { width: number; height: number };
+      margin: { top: number; right: number; bottom: number; left: number };
+    };
+  };
+  children: Paragraph[];
+};
+
+export function buildPdfWordDocument(title: string, sections: PdfWordSection[]) {
+  return new Document({ creator: "iePDF", title, sections });
+}
+
 export class PdfToWordProcessor {
   async convert(file: File, options: PdfToWordOptions = {}): Promise<PdfToWordResult> {
     if (!file.name.toLowerCase().endsWith(".pdf")) throw new Error("Choose a PDF file.");
@@ -164,10 +178,7 @@ export class PdfToWordProcessor {
       }
       throw error;
     }
-    const sections: Array<{
-      properties: { page: { size: { width: number; height: number }; margin: { top: number; right: number; bottom: number; left: number } } };
-      children: Paragraph[];
-    }> = [];
+    const sections: PdfWordSection[] = [];
     const ocrPages: number[] = [];
     const warnings: string[] = [];
     let ocrWorker: OcrWorker | null = null;
@@ -240,11 +251,7 @@ export class PdfToWordProcessor {
         message: "Building editable Word document",
       });
 
-      const document = new Document({
-        creator: "iePDF",
-        title: file.name.replace(/\.pdf$/i, ""),
-        sections,
-      });
+      const document = buildPdfWordDocument(file.name.replace(/\.pdf$/i, ""), sections);
       const blob = await Packer.toBlob(document);
       const outputName = file.name.replace(/\.pdf$/i, "") + ".docx";
       return {

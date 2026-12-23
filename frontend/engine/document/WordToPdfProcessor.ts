@@ -1,4 +1,7 @@
 import { convert } from "docx-to-pdf-wasm";
+import { API_URL } from "@/lib/api";
+import { getAccessToken, initializeAuth } from "@/lib/auth";
+import { getAnonymousAccessToken } from "@/lib/anonymousAuth";
 
 export type WordToPdfProgress = {
   phase: "loading-engine" | "converting" | "uploading";
@@ -50,26 +53,59 @@ export class WordToPdfProcessor {
     if (file.size === 0) throw new Error("The selected Word document is empty.");
     if (options.signal?.aborted) throw new DOMException("Conversion cancelled.", "AbortError");
 
-    if (extension === "docx") {
+    if (extension === "doc") {
       options.onProgress?.({
-        phase: "loading-engine",
-        percent: 0,
-        message: "Loading the private DOCX conversion engine",
+        phase: "uploading",
+        percent: 5,
+        message: "Sending legacy DOC to iePDF's secure conversion worker",
       });
-      const wasmModule = await getWasmModule();
-      if (options.signal?.aborted) throw new DOMException("Conversion cancelled.", "AbortError");
-      options.onProgress?.({
-        phase: "converting",
-        percent: 20,
-        message: "Converting DOCX locally in your browser",
+      await initializeAuth(API_URL);
+      const token = getAccessToken() ?? await getAnonymousAccessToken();
+      const form = new FormData();
+      form.append("file", file, file.name);
+      const response = await fetch(`${API_URL.replace(/\/+$/, "")}/word-to-pdf`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+        cache: "no-store",
+        signal: options.signal,
       });
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const result = await convert(wasmModule, bytes);
-      return { sourceName: file.name, file: outputFile(new Uint8Array(result), file.name) };
+      if (!response.ok) {
+        let message = "The secure DOC conversion worker could not convert this file.";
+        try {
+          const body: unknown = await response.json();
+          if (typeof body === "object" && body !== null && "detail" in body && typeof body.detail === "string") {
+            message = body.detail;
+          }
+        } catch {
+          // Keep the controlled fallback message.
+        }
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      return {
+        sourceName: file.name,
+        file: outputFile(new Uint8Array(await blob.arrayBuffer()), file.name),
+      };
     }
 
-    throw new Error(
-      "Legacy DOC conversion requires the secure LibreOffice server worker. That worker is not enabled yet; DOCX files can be converted privately in your browser.",
-    );
+    options.onProgress?.({
+      phase: "loading-engine",
+      percent: 0,
+      message: "Loading the private DOCX conversion engine",
+    });
+    const wasmModule = await getWasmModule();
+    if (options.signal?.aborted) throw new DOMException("Conversion cancelled.", "AbortError");
+    options.onProgress?.({
+      phase: "converting",
+      percent: 20,
+      message: "Converting DOCX locally in your browser",
+    });
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const result = await convert(wasmModule, bytes);
+    return {
+      sourceName: file.name,
+      file: outputFile(new Uint8Array(result), file.name),
+    };
   }
 }

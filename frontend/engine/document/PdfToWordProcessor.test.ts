@@ -197,6 +197,55 @@ describe("scanned PDF OCR conversion", () => {
   });
 });
 
+describe("Hindi scanned PDF OCR conversion", () => {
+  it("loads the Hindi language pack and preserves recognized Devanagari text", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({ items: [] })),
+      render: vi.fn(() => ({ promise: Promise.resolve() })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+    const worker = {
+      recognize: vi.fn(async () => ({ data: { text: "नमस्ते भारत" } })),
+      terminate: vi.fn(async () => undefined),
+    };
+    vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => ({
+        width: 0,
+        height: 0,
+        getContext: vi.fn(() => ({})),
+      })),
+    });
+
+    try {
+      const result = await new PdfToWordProcessor().convert(
+        new File(["%PDF-1.7 fixture"], "hindi-scan.pdf"),
+        { ocrLanguage: "hin" },
+      );
+      const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
+      const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+      expect(createWorker).toHaveBeenLastCalledWith("hin", 1, expect.objectContaining({
+        workerPath: "/tesseract/worker.min.js",
+        langPath: "/tesseract/lang",
+      }));
+      expect(result.ocrPages).toEqual([1]);
+      expect(xml).toContain("नमस्ते भारत");
+      expect(worker.terminate).toHaveBeenCalledOnce();
+      expect(pdf.destroy).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("mixed scanned page OCR detection", () => {
   it("uses OCR when a page has a large image and only sparse selectable text", () => {
     expect(shouldUseOcrForPage([{ str: "Page 1", transform: [1, 0, 0, 12, 10, 10] }], true)).toBe(true);

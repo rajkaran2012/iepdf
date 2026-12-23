@@ -108,7 +108,6 @@ export default function DocumentConversionWorkspace({ mode }: { mode: Mode }) {
     setBusy(true);
     cancelledRef.current = false;
     try {
-      await reserveBrowserTask(mode);
       const pdfProcessor = mode === "pdf-to-word" ? new PdfToWordProcessor() : null;
       const wordProcessor = mode === "word-to-pdf" ? new WordToPdfProcessor() : null;
 
@@ -119,6 +118,8 @@ export default function DocumentConversionWorkspace({ mode }: { mode: Mode }) {
         }
         updateFile(item.id, { status: "converting", progress: 0, message: "Starting conversion", error: undefined });
         try {
+          const isLegacyDoc = mode === "word-to-pdf" && item.file.name.toLowerCase().endsWith(".doc");
+          if (!isLegacyDoc) await reserveBrowserTask(mode);
           if (pdfProcessor) {
             const result = await pdfProcessor.convert(item.file, {
               password: item.password || undefined,
@@ -273,7 +274,7 @@ export default function DocumentConversionWorkspace({ mode }: { mode: Mode }) {
           </section>
         )}
         <p className="mt-5 text-center text-xs leading-5 text-slate-500">
-          Files are processed locally in your browser in this release. Conversion quality can vary with complex layouts, fonts, tables and scanned documents.
+          PDF and DOCX conversion runs locally in your browser. Legacy DOC files use iePDF’s isolated conversion worker. Conversion quality can vary with complex layouts, fonts, tables and scanned documents.
         </p>
       </div>
     </ToolLayout>

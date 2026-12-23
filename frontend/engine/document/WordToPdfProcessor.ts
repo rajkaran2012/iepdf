@@ -97,7 +97,9 @@ function outputFile(bytes: Uint8Array, sourceName: string) {
     throw new Error("The conversion engine did not produce a valid PDF.");
   }
   const name = sourceName.replace(/\.(docx?|DOCX?)$/i, "") + ".pdf";
-  return new File([bytes], name, { type: "application/pdf" });
+  const safeBuffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(safeBuffer).set(bytes);
+  return new File([safeBuffer], name, { type: "application/pdf" });
 }
 
 export class WordToPdfProcessor {

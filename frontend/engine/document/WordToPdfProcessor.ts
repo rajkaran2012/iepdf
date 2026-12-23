@@ -66,6 +66,7 @@ export function validateDocxArchive(bytes: Uint8Array) {
   let expandedBytes = 0;
   const names = new Set<string>();
   const localEntryRanges: Array<{ start: number; end: number }> = [];
+  const localHeaderOffsets = new Set<number>();
   for (let index = 0; index < entries; index += 1) {
     if (cursor + 46 > endRecord || view.getUint32(cursor, true) !== 0x02014b50) {
       throw new Error("The DOCX package directory is invalid.");
@@ -81,6 +82,10 @@ export function validateDocxArchive(bytes: Uint8Array) {
     const startDisk = view.getUint16(cursor + 34, true);
     const externalAttributes = view.getUint32(cursor + 38, true);
     const localHeaderOffset = view.getUint32(cursor + 42, true);
+    if (localHeaderOffsets.has(localHeaderOffset)) {
+      throw new Error("The DOCX package contains overlapping ZIP entries.");
+    }
+    localHeaderOffsets.add(localHeaderOffset);
     const nameStart = cursor + 46;
     const nameEnd = nameStart + nameLength;
     const nextEntry = nameEnd + extraLength + entryCommentLength;

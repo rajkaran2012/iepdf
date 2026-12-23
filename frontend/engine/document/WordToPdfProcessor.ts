@@ -65,6 +65,7 @@ export function validateDocxArchive(bytes: Uint8Array) {
   let cursor = centralOffset;
   let expandedBytes = 0;
   const names = new Set<string>();
+  const localEntryRanges: Array<{ start: number; end: number }> = [];
   for (let index = 0; index < entries; index += 1) {
     if (cursor + 46 > endRecord || view.getUint32(cursor, true) !== 0x02014b50) {
       throw new Error("The DOCX package directory is invalid.");
@@ -103,9 +104,10 @@ export function validateDocxArchive(bytes: Uint8Array) {
     const localNameStart = localHeaderOffset + 30;
     const localNameEnd = localNameStart + localNameLength;
     const localDataStart = localNameEnd + localExtraLength;
+    const localDataEnd = localDataStart + compressed;
     if (
       localNameEnd > centralOffset || localDataStart > centralOffset ||
-      localDataStart + compressed > centralOffset ||
+      localDataEnd > centralOffset ||
       localFlags !== flags || localMethod !== method || localNameLength !== nameLength ||
       ((flags & 0x0008) === 0 &&
         (localCrc !== expectedCrc || localCompressed !== compressed || localUncompressed !== uncompressed))
@@ -172,8 +174,15 @@ export function validateDocxArchive(bytes: Uint8Array) {
       throw new Error("The DOCX package contains a ZIP entry with invalid size or checksum.");
     }
     names.add(name);
+    localEntryRanges.push({ start: localHeaderOffset, end: localDataEnd });
     expandedBytes += uncompressedData.length;
     cursor = nextEntry;
+  }
+  localEntryRanges.sort((a, b) => a.start - b.start);
+  for (let index = 1; index < localEntryRanges.length; index += 1) {
+    if (localEntryRanges[index].start < localEntryRanges[index - 1].end) {
+      throw new Error("The DOCX package contains overlapping ZIP entries.");
+    }
   }
   if (cursor !== centralOffset + centralSize) {
     throw new Error("The DOCX package directory is invalid.");

@@ -216,12 +216,14 @@ export class PdfToWordProcessor {
         const hasImageContent = operatorList.fnArray.some((operator) => imageOperators.has(operator));
         const useOcr = shouldUseOcrForPage(items, hasImageContent);
 
-        if (lines.length > 0 && !useOcr) {
-          lines.forEach((line, index) => {
-            const paragraph = makeParagraph(line, 0, index);
-            if (paragraph) pageChildren.push(paragraph);
-          });
-        } else if (options.enableOcr !== false) {
+        // Keep selectable text even when a page also needs OCR. OCR supplements
+        // sparse text on mixed pages; it must never replace text already extracted.
+        lines.forEach((line, index) => {
+          const paragraph = makeParagraph(line, 0, index);
+          if (paragraph) pageChildren.push(paragraph);
+        });
+
+        if (useOcr && options.enableOcr !== false) {
           options.onProgress?.({
             phase: "ocr",
             completed: ocrPages.length,
@@ -234,7 +236,15 @@ export class PdfToWordProcessor {
           const recognized = await recognizePage(page, ocrWorker);
           if (recognized) {
             ocrPages.push(pageNumber);
-            recognized.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).forEach((line, index) => {
+            const existingText = new Set(
+              lines.map((line) =>
+                line.map((item) => item.str ?? "").join(" ").replace(/\\s+/g, " ").trim().toLocaleLowerCase(),
+              ),
+            );
+            recognized.split(/\\r?\\n/).map((line) => line.trim()).filter(Boolean).forEach((line) => {
+              const comparable = line.replace(/\\s+/g, " ").trim().toLocaleLowerCase();
+              if (!comparable || existingText.has(comparable)) return;
+              existingText.add(comparable);
               pageChildren.push(new Paragraph({
                 children: [new TextRun({ text: line })],
               }));
@@ -242,7 +252,7 @@ export class PdfToWordProcessor {
           } else {
             warnings.push(`Page ${pageNumber} did not contain recognizable text.`);
           }
-        } else {
+        } else if (useOcr) {
           warnings.push(`Page ${pageNumber} contains scanned content; OCR was disabled, so some text may be missing.`);
         }
         if (pageChildren.length > 0) {

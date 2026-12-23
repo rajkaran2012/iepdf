@@ -1,4 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { PdfToWordProcessor } from "./PdfToWordProcessor";
+
+vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
+  GlobalWorkerOptions: {},
+  getDocument: vi.fn(),
+}));
+
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
 import { buildPdfWordDocument, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips } from "./PdfToWordProcessor";
@@ -83,5 +91,27 @@ describe("PDF-to-Word DOCX output", () => {
 
     expect(xml).toContain("Editable fixture text");
     expect(xml).toMatch(/<w:pgSz[^>]*w:w="12240"[^>]*w:h="15840"/);
+  });
+});
+
+describe("PDF input and password handling", () => {
+  it("rejects a file without a PDF signature before loading the parser", async () => {
+    const file = new File([new Uint8Array([1, 2, 3, 4, 5])], "broken.pdf");
+    await expect(new PdfToWordProcessor().convert(file)).rejects.toThrow(/valid PDF signature/);
+    expect(getDocument).not.toHaveBeenCalled();
+  });
+
+  it("returns a clear message when the supplied PDF password is incorrect", async () => {
+    const passwordError = Object.assign(new Error("Password required"), {
+      name: "PasswordException",
+      code: 2,
+    });
+    vi.mocked(getDocument).mockReturnValueOnce({
+      promise: Promise.reject(passwordError),
+    } as never);
+    const file = new File(["%PDF-1.7"], "protected.pdf");
+
+    await expect(new PdfToWordProcessor().convert(file, { password: "wrong" }))
+      .rejects.toThrow(/password is incorrect/);
   });
 });

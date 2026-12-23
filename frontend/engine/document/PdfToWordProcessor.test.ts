@@ -302,6 +302,53 @@ describe("mixed scanned page OCR detection", () => {
     expect(shouldUseOcrForPage([{ str: "Page 1", transform: [1, 0, 0, 12, 10, 10] }], true)).toBe(true);
   });
 
+  it("uses OCR when a mixed scanned page contains a JPEG image operator", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({
+        items: [
+          { str: "Page 1", transform: [1, 0, 0, 12, 10, 740], fontName: "Arial", width: 40 },
+        ],
+      })),
+      render: vi.fn(() => ({ promise: Promise.resolve() })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [3] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+    const worker = {
+      recognize: vi.fn(async () => ({ data: { text: "Scanned JPEG content" } })),
+      terminate: vi.fn(async () => undefined),
+    };
+    vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => ({
+        width: 0,
+        height: 0,
+        getContext: vi.fn(() => ({})),
+      })),
+    });
+
+    try {
+      const result = await new PdfToWordProcessor().convert(
+        new File(["%PDF-1.7 fixture"], "jpeg-mixed-page.pdf"),
+      );
+      const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
+      const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+      expect(result.ocrPages).toEqual([1]);
+      expect(xml).toContain("Page 1");
+      expect(xml).toContain("Scanned JPEG content");
+      expect(worker.recognize).toHaveBeenCalledOnce();
+      expect(worker.terminate).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps selectable text when a page has no image content", () => {
     expect(shouldUseOcrForPage([{ str: "A".repeat(100), transform: [1, 0, 0, 12, 10, 10] }], false)).toBe(false);
   });

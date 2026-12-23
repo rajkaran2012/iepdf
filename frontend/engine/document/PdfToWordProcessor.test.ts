@@ -379,3 +379,43 @@ describe("mixed scanned page OCR detection", () => {
     expect(shouldUseOcrForPage([], false)).toBe(true);
   });
 });
+
+
+describe("PDF and OCR cleanup failure handling", () => {
+  it("destroys the PDF even if OCR worker termination rejects", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({ items: [] })),
+      render: vi.fn(() => ({ promise: Promise.resolve() })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+    const worker = {
+      recognize: vi.fn(async () => ({ data: { text: "Scanned text" } })),
+      terminate: vi.fn(async () => { throw new Error("worker termination failed"); }),
+    };
+    vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => ({
+        width: 0,
+        height: 0,
+        getContext: vi.fn(() => ({})),
+      })),
+    });
+
+    try {
+      await expect(new PdfToWordProcessor().convert(
+        new File(["%PDF-1.7 fixture"], "cleanup.pdf"),
+      )).rejects.toThrow("worker termination failed");
+      expect(worker.terminate).toHaveBeenCalledOnce();
+      expect(pdf.destroy).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

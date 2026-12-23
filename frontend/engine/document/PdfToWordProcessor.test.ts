@@ -13,7 +13,7 @@ import { createWorker } from "tesseract.js";
 vi.mock("tesseract.js", () => ({ createWorker: vi.fn() }));
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
-import { buildPdfWordDocument, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage } from "./PdfToWordProcessor";
+import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -64,6 +64,28 @@ describe("PDF text spacing reconstruction", () => {
   });
 });
 
+
+describe("OCR canvas resource limits", () => {
+  it("accepts page dimensions within the safe pixel budget", () => {
+    expect(getSafeOcrCanvasDimensions(2000.2, 3000.1)).toEqual({
+      width: 2001,
+      height: 3001,
+    });
+  });
+
+  it("rejects pages exceeding the maximum canvas dimension", () => {
+    expect(() => getSafeOcrCanvasDimensions(9000, 1000)).toThrow(/too large for safe browser OCR/);
+  });
+
+  it("rejects pages exceeding the maximum total pixel budget", () => {
+    expect(() => getSafeOcrCanvasDimensions(5000, 4000)).toThrow(/too large for safe browser OCR/);
+  });
+
+  it("rejects invalid or non-positive dimensions", () => {
+    expect(() => getSafeOcrCanvasDimensions(Number.NaN, 100)).toThrow(/too large for safe browser OCR/);
+    expect(() => getSafeOcrCanvasDimensions(100, 0)).toThrow(/too large for safe browser OCR/);
+  });
+});
 
 describe("PDF page dimension conversion", () => {
   it("converts PDF points to Word twips", () => {

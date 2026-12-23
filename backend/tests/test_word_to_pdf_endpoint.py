@@ -1,0 +1,82 @@
+import io
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+from pypdf import PdfWriter
+
+from main import app
+import routers.word_to_pdf as word_to_pdf
+
+
+class WordToPdfEndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.workspace = tempfile.TemporaryDirectory()
+        self.temp_folder_patch = patch.object(word_to_pdf, "TEMP_FOLDER", self.workspace.name)
+        self.temp_folder_patch.start()
+        self.previous_overrides = dict(app.dependency_overrides)
+        app.dependency_overrides[word_to_pdf.require_tool_access] = lambda: object()
+        self.client = TestClient(app, raise_server_exceptions=False)
+
+    def tearDown(self):
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(self.previous_overrides)
+        self.temp_folder_patch.stop()
+        self.workspace.cleanup()
+
+    @staticmethod
+    def make_pdf():
+        writer = PdfWriter()
+        writer.add_blank_page(width=72, height=72)
+        output = io.BytesIO()
+        writer.write(output)
+        return output.getvalue()
+
+    def test_rejects_docx_on_legacy_doc_endpoint(self):
+        response = self.client.post(
+            "/word-to-pdf",
+            files={"file": ("document.docx", io.BytesIO(b"PK\\x03\\x04"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("legacy DOC files only", response.json()["detail"])
+
+    def test_rejects_invalid_legacy_doc_signature(self):
+        with patch.object(word_to_pdf, "enforce_tool_access_for_visitor", new=AsyncMock()):
+            with patch.object(word_to_pdf, "effective_visitor_tool_limit", return_value=SimpleNamespace(max_file_size_bytes=1024)):
+                response = self.client.post(
+                    "/word-to-pdf",
+                    files={"file": ("fake.doc", io.BytesIO(b"not-a-doc"), "application/msword")},
+                )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("valid legacy Word DOC", response.json()["detail"])
+
+    def test_returns_controlled_unavailable_when_sandbox_is_missing(self):
+        valid_doc = word_to_pdf.DOC_OLE_SIGNATURE + b"test-data"
+        with patch.object(word_to_pdf, "enforce_tool_access_for_visitor", new=AsyncMock()):
+            with patch.object(word_to_pdf, "effective_visitor_tool_limit", return_value=SimpleNamespace(max_file_size_bytes=1024)):
+                with patch.object(word_to_pdf.shutil, "which", side_effect=lambda name: "/usr/bin/soffice" if name == "soffice" else None):
+                    response = self.client.post(
+                        "/word-to-pdf",
+                        files={"file": ("sample.doc", io.BytesIO(valid_doc), "application/msword")},
+                    )
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("temporarily unavailable", response.json()["detail"])
+        self.assertEqual(list(Path(self.workspace.name).iterdir()), [])
+
+    def test_pdf_output_validator_accepts_readable_pdf(self):
+        output_path = Path(self.workspace.name) / "output.pdf"
+        output_path.write_bytes(self.make_pdf())
+        word_to_pdf._validate_pdf_output(str(output_path))
+
+    def test_pdf_output_validator_rejects_invalid_pdf(self):
+        output_path = Path(self.workspace.name) / "invalid.pdf"
+        output_path.write_bytes(b"%PDF-not-a-real-document")
+        with self.assertRaises(Exception):
+            word_to_pdf._validate_pdf_output(str(output_path))
+
+
+if __name__ == "__main__":
+    unittest.main()

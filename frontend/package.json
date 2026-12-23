@@ -27,8 +27,7 @@
     "react-pdf": "^10.4.1",
     "docx": "^9.5.1",
     "tesseract.js": "^6.0.1",
-    "jszip": "^3.10.1",
-    "@matbee/libreoffice-converter": "^2.7.2"
+    "docx-to-pdf-wasm": "^0.1.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

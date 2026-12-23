@@ -19,6 +19,62 @@ export type WordToPdfOptions = {
   onProgress?: (progress: WordToPdfProgress) => void;
 };
 
+function validateDocxArchive(bytes: Uint8Array) {
+  if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+    throw new Error("The selected file is not a valid DOCX ZIP container.");
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const minimum = Math.max(0, bytes.length - 65_557);
+  let endRecord = -1;
+  for (let offset = bytes.length - 22; offset >= minimum; offset -= 1) {
+    if (view.getUint32(offset, true) === 0x06054b50) {
+      endRecord = offset;
+      break;
+    }
+  }
+  if (endRecord < 0) throw new Error("The DOCX package directory is missing or corrupted.");
+  const entries = view.getUint16(endRecord + 10, true);
+  const centralOffset = view.getUint32(endRecord + 16, true);
+  if (entries < 1 || entries > 10_000 || centralOffset >= bytes.length) {
+    throw new Error("The DOCX package contains an unsupported number of parts.");
+  }
+  let cursor = centralOffset;
+  let expandedBytes = 0;
+  const names = new Set<string>();
+  for (let index = 0; index < entries; index += 1) {
+    if (cursor + 46 > bytes.length || view.getUint32(cursor, true) !== 0x02014b50) {
+      throw new Error("The DOCX package directory is invalid.");
+    }
+    const flags = view.getUint16(cursor + 8, true);
+    const compressed = view.getUint32(cursor + 20, true);
+    const uncompressed = view.getUint32(cursor + 24, true);
+    const nameLength = view.getUint16(cursor + 28, true);
+    const extraLength = view.getUint16(cursor + 30, true);
+    const commentLength = view.getUint16(cursor + 32, true);
+    const nameStart = cursor + 46;
+    const nameEnd = nameStart + nameLength;
+    if (nameEnd > bytes.length || (flags & 1) !== 0 || compressed === 0xffffffff || uncompressed === 0xffffffff) {
+      throw new Error("The DOCX package uses encryption or unsupported ZIP extensions.");
+    }
+    const name = new TextDecoder().decode(bytes.slice(nameStart, nameEnd));
+    if (name.startsWith("/") || name.split("/").includes("..")) {
+      throw new Error("The DOCX package contains an unsafe file path.");
+    }
+    if (/vbaProject\.bin$/i.test(name)) {
+      throw new Error("Macro-enabled Word documents are not supported.");
+    }
+    names.add(name);
+    expandedBytes += uncompressed;
+    if (expandedBytes > 250 * 1024 * 1024 || (compressed > 0 && uncompressed / compressed > 200)) {
+      throw new Error("The DOCX package expands beyond the safe processing limit.");
+    }
+    cursor = nameEnd + extraLength + commentLength;
+  }
+  if (!names.has("[Content_Types].xml") || !names.has("word/document.xml")) {
+    throw new Error("The ZIP file is not a valid Word DOCX document.");
+  }
+}
+
 let wasmModulePromise: Promise<WebAssembly.Module> | null = null;
 
 async function getWasmModule() {
@@ -54,6 +110,10 @@ export class WordToPdfProcessor {
     if (options.signal?.aborted) throw new DOMException("Conversion cancelled.", "AbortError");
 
     if (extension === "doc") {
+      const signature = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+      if (signature.length !== 8 || signature.some((value, index) => value !== [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1][index])) {
+        throw new Error("The selected file is not a valid legacy Word DOC document.");
+      }
       options.onProgress?.({
         phase: "uploading",
         percent: 5,

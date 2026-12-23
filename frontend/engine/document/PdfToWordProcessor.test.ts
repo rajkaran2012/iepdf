@@ -246,6 +246,57 @@ describe("Hindi scanned PDF OCR conversion", () => {
   });
 });
 
+describe("mixed scanned page OCR extraction", () => {
+  it("preserves selectable text and supplements it with OCR text without exact duplicates", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({
+        items: [
+          { str: "Invoice Number 1042", transform: [1, 0, 0, 12, 40, 740], fontName: "Arial", width: 120 },
+        ],
+      })),
+      render: vi.fn(() => ({ promise: Promise.resolve() })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [1] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+    const worker = {
+      recognize: vi.fn(async () => ({ data: { text: "Invoice Number 1042\\nPayment Received" } })),
+      terminate: vi.fn(async () => undefined),
+    };
+    vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => ({
+        width: 0,
+        height: 0,
+        getContext: vi.fn(() => ({})),
+      })),
+    });
+
+    try {
+      const result = await new PdfToWordProcessor().convert(
+        new File(["%PDF-1.7 fixture"], "mixed-page.pdf"),
+      );
+      const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
+      const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+      expect(result.ocrPages).toEqual([1]);
+      expect(xml).toContain("Invoice Number 1042");
+      expect(xml).toContain("Payment Received");
+      expect((xml.match(/Invoice Number 1042/g) ?? [])).toHaveLength(1);
+      expect(worker.recognize).toHaveBeenCalledOnce();
+      expect(worker.terminate).toHaveBeenCalledOnce();
+      expect(pdf.destroy).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("mixed scanned page OCR detection", () => {
   it("uses OCR when a page has a large image and only sparse selectable text", () => {
     expect(shouldUseOcrForPage([{ str: "Page 1", transform: [1, 0, 0, 12, 10, 10] }], true)).toBe(true);

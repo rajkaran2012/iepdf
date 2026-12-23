@@ -120,6 +120,39 @@ describe("PDF input and password handling", () => {
   });
 });
 
+describe("selectable PDF text conversion", () => {
+  it("extracts positioned text without starting OCR and cleans up the PDF", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({
+        items: [
+          { str: "Invoice", transform: [1, 0, 0, 20, 40, 740], fontName: "Arial-Bold", width: 65 },
+          { str: "Number 1042", transform: [1, 0, 0, 12, 40, 710], fontName: "Arial", width: 80 },
+        ],
+      })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+
+    const result = await new PdfToWordProcessor().convert(
+      new File(["%PDF-1.7 fixture"], "invoice.pdf"),
+    );
+    const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
+    const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+    expect(xml).toContain("Invoice");
+    expect(xml).toContain("Number 1042");
+    expect(result.ocrPages).toEqual([]);
+    expect(createWorker).not.toHaveBeenCalled();
+    expect(pdf.destroy).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("scanned PDF OCR conversion", () => {
   it("recognizes a page with no selectable text and includes OCR text in the DOCX", async () => {
     const page = {

@@ -19,7 +19,7 @@ export type WordToPdfOptions = {
   onProgress?: (progress: WordToPdfProgress) => void;
 };
 
-function validateDocxArchive(bytes: Uint8Array) {
+export function validateDocxArchive(bytes: Uint8Array) {
   if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
     throw new Error("The selected file is not a valid DOCX ZIP container.");
   }

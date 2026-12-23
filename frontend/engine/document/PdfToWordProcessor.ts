@@ -210,7 +210,6 @@ export class PdfToWordProcessor {
         const imageOperators = new Set([
           pdfjs.OPS.paintImageXObject,
           pdfjs.OPS.paintInlineImageXObject,
-          pdfjs.OPS.paintJpegXObject,
         ]);
         const hasImageContent = operatorList.fnArray.some((operator) => imageOperators.has(operator));
         const useOcr = shouldUseOcrForPage(items, hasImageContent);

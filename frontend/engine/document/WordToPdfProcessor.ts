@@ -33,16 +33,24 @@ export function validateDocxArchive(bytes: Uint8Array) {
     }
   }
   if (endRecord < 0) throw new Error("The DOCX package directory is missing or corrupted.");
+  const diskNumber = view.getUint16(endRecord + 4, true);
+  const directoryDisk = view.getUint16(endRecord + 6, true);
+  const entriesOnDisk = view.getUint16(endRecord + 8, true);
   const entries = view.getUint16(endRecord + 10, true);
+  const centralSize = view.getUint32(endRecord + 12, true);
   const centralOffset = view.getUint32(endRecord + 16, true);
-  if (entries < 1 || entries > 10_000 || centralOffset >= bytes.length) {
-    throw new Error("The DOCX package contains an unsupported number of parts.");
+  if (
+    diskNumber !== 0 || directoryDisk !== 0 || entriesOnDisk !== entries ||
+    entries < 1 || entries > 10_000 || centralOffset >= bytes.length ||
+    centralOffset + centralSize > endRecord
+  ) {
+    throw new Error("The DOCX package contains an unsupported or invalid ZIP directory.");
   }
   let cursor = centralOffset;
   let expandedBytes = 0;
   const names = new Set<string>();
   for (let index = 0; index < entries; index += 1) {
-    if (cursor + 46 > bytes.length || view.getUint32(cursor, true) !== 0x02014b50) {
+    if (cursor + 46 > endRecord || view.getUint32(cursor, true) !== 0x02014b50) {
       throw new Error("The DOCX package directory is invalid.");
     }
     const flags = view.getUint16(cursor + 8, true);
@@ -51,14 +59,28 @@ export function validateDocxArchive(bytes: Uint8Array) {
     const nameLength = view.getUint16(cursor + 28, true);
     const extraLength = view.getUint16(cursor + 30, true);
     const commentLength = view.getUint16(cursor + 32, true);
+    const startDisk = view.getUint16(cursor + 34, true);
+    const externalAttributes = view.getUint32(cursor + 38, true);
+    const localHeaderOffset = view.getUint32(cursor + 42, true);
     const nameStart = cursor + 46;
     const nameEnd = nameStart + nameLength;
-    if (nameEnd > bytes.length || (flags & 1) !== 0 || compressed === 0xffffffff || uncompressed === 0xffffffff) {
+    const nextEntry = nameEnd + extraLength + commentLength;
+    if (
+      nameEnd > endRecord || nextEntry > endRecord || startDisk !== 0 ||
+      localHeaderOffset + 30 > centralOffset || (flags & 1) !== 0 ||
+      compressed === 0xffffffff || uncompressed === 0xffffffff ||
+      view.getUint32(localHeaderOffset, true) !== 0x04034b50
+    ) {
       throw new Error("The DOCX package uses encryption or unsupported ZIP extensions.");
     }
     const name = new TextDecoder().decode(bytes.slice(nameStart, nameEnd));
-    if (name.startsWith("/") || name.split("/").includes("..")) {
-      throw new Error("The DOCX package contains an unsafe file path.");
+    const unixMode = (externalAttributes >>> 16) & 0xffff;
+    if (
+      !name || name.startsWith("/") || name.includes("\\\\") ||
+      /^[a-z]:/i.test(name) || name.split("/").includes("..") ||
+      (unixMode & 0xf000) === 0xa000 || names.has(name)
+    ) {
+      throw new Error("The DOCX package contains an unsafe or duplicate file path.");
     }
     if (/vbaProject\.bin$/i.test(name)) {
       throw new Error("Macro-enabled Word documents are not supported.");
@@ -68,7 +90,10 @@ export function validateDocxArchive(bytes: Uint8Array) {
     if (expandedBytes > 250 * 1024 * 1024 || (compressed > 0 && uncompressed / compressed > 200)) {
       throw new Error("The DOCX package expands beyond the safe processing limit.");
     }
-    cursor = nameEnd + extraLength + commentLength;
+    cursor = nextEntry;
+  }
+  if (cursor !== centralOffset + centralSize) {
+    throw new Error("The DOCX package directory is invalid.");
   }
   if (!names.has("[Content_Types].xml") || !names.has("word/document.xml")) {
     throw new Error("The ZIP file is not a valid Word DOCX document.");

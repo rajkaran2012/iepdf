@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupTextIntoLines, needsSpaceBetweenTextItems } from "./PdfToWordProcessor";
+import { groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -47,5 +47,19 @@ describe("PDF text spacing reconstruction", () => {
       { str: "Hello", transform: [1, 0, 0, 12, 10, 100], width: 25 },
       { str: "world", transform: [1, 0, 0, 12, 35.5, 100], width: 28 },
     )).toBe(false);
+  });
+});
+
+
+describe("PDF page dimension conversion", () => {
+  it("converts PDF points to Word twips", () => {
+    expect(pdfPointsToDocxTwips(612)).toBe(12240);
+    expect(pdfPointsToDocxTwips(792)).toBe(15840);
+  });
+
+  it("uses safe bounds for unusually small or large page dimensions", () => {
+    expect(pdfPointsToDocxTwips(0)).toBe(12240);
+    expect(pdfPointsToDocxTwips(10)).toBe(1440);
+    expect(pdfPointsToDocxTwips(5000)).toBe(31680);
   });
 });

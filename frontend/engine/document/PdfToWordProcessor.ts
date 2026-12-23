@@ -124,14 +124,31 @@ async function createLocalOcrWorker(language: string): Promise<OcrWorker> {
   }) as unknown as OcrWorker;
 }
 
+export function getSafeOcrCanvasDimensions(width: number, height: number) {
+  const canvasWidth = Math.ceil(width);
+  const canvasHeight = Math.ceil(height);
+  const maxDimension = 8192;
+  const maxPixels = 16 * 1024 * 1024;
+  if (
+    !Number.isFinite(canvasWidth) || !Number.isFinite(canvasHeight) ||
+    canvasWidth < 1 || canvasHeight < 1 ||
+    canvasWidth > maxDimension || canvasHeight > maxDimension ||
+    canvasWidth * canvasHeight > maxPixels
+  ) {
+    throw new Error("This PDF page is too large for safe browser OCR. Try a lower-resolution or smaller page.");
+  }
+  return { width: canvasWidth, height: canvasHeight };
+}
+
 async function recognizePage(
   page: import("pdfjs-dist").PDFPageProxy,
   worker: OcrWorker,
 ) {
   const viewport = page.getViewport({ scale: 1.6 });
+  const dimensions = getSafeOcrCanvasDimensions(viewport.width, viewport.height);
   const canvas = document.createElement("canvas");
-  canvas.width = Math.ceil(viewport.width);
-  canvas.height = Math.ceil(viewport.height);
+  canvas.width = dimensions.width;
+  canvas.height = dimensions.height;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("OCR canvas is unavailable in this browser.");
   await page.render({ canvas, canvasContext: context, viewport }).promise;

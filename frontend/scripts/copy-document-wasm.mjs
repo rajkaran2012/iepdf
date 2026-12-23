@@ -3,13 +3,38 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const source = resolve(root, "node_modules/docx-to-pdf-wasm/build/docx-to-pdf.wasm");
-const destination = resolve(root, "public/wasm/docx-to-pdf.wasm");
+const copy = (source, destination) => {
+  if (!existsSync(source)) throw new Error(`Required conversion asset is missing: ${source}`);
+  mkdirSync(dirname(destination), { recursive: true });
+  cpSync(source, destination);
+};
 
-if (!existsSync(source)) {
-  throw new Error("docx-to-pdf-wasm binary is missing. Run pnpm install before building.");
+copy(
+  resolve(root, "node_modules/docx-to-pdf-wasm/build/docx-to-pdf.wasm"),
+  resolve(root, "public/wasm/docx-to-pdf.wasm"),
+);
+
+copy(
+  resolve(root, "node_modules/tesseract.js/dist/worker.min.js"),
+  resolve(root, "public/tesseract/worker.min.js"),
+);
+
+const coreSource = resolve(root, "node_modules/tesseract.js-core");
+const coreDestination = resolve(root, "public/tesseract/core");
+for (const name of [
+  "tesseract-core.wasm.js",
+  "tesseract-core-simd.wasm.js",
+  "tesseract-core-lstm.wasm.js",
+  "tesseract-core-simd-lstm.wasm.js",
+]) {
+  copy(resolve(coreSource, name), resolve(coreDestination, name));
 }
 
-mkdirSync(dirname(destination), { recursive: true });
-cpSync(source, destination);
-console.info("Prepared the local DOCX-to-PDF WebAssembly runtime.");
+for (const language of ["eng", "hin"]) {
+  copy(
+    resolve(root, `node_modules/@tesseract.js-data/${language}/4.0.0_best_int/${language}.traineddata.gz`),
+    resolve(root, `public/tesseract/lang/${language}.traineddata.gz`),
+  );
+}
+
+console.info("Prepared local document-conversion and OCR WebAssembly assets.");

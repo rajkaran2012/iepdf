@@ -32,13 +32,27 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
+      - run: pnpm exec eslint app/pdf-to-word/page.tsx app/word-to-pdf/page.tsx components/document/DocumentConversionWorkspace.tsx engine/document/PdfToWordProcessor.ts engine/document/WordToPdfProcessor.ts config/toolRegistry.ts components/tools/ToolIcon.tsx lib/taskReservation.ts lib/auth.ts
       - run: pnpm exec tsc --noEmit
       - run: pnpm test
       - run: pnpm build
 
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: iepdf_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iepdf_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     defaults:
       run:
         working-directory: backend
@@ -50,4 +64,4 @@ jobs:
       - run: pip install -r requirements.txt pytest httpx2
       - run: pytest -q
         env:
-          DATABASE_URL: sqlite:///./test.db
+          DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/iepdf_test

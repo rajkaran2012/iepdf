@@ -1,0 +1,176 @@
+import { Document, HeadingLevel, Packer, Paragraph, TextRun } from "docx";
+
+export type PdfToWordProgress = {
+  phase: "reading" | "ocr" | "generating";
+  completed: number;
+  total: number;
+  message: string;
+};
+
+export type PdfToWordOptions = {
+  password?: string;
+  ocrLanguage?: string;
+  enableOcr?: boolean;
+  onProgress?: (progress: PdfToWordProgress) => void;
+};
+
+export type PdfToWordResult = {
+  file: File;
+  pages: number;
+  ocrPages: number[];
+  warnings: string[];
+};
+
+type TextItem = {
+  str?: string;
+  transform?: number[];
+  width?: number;
+  fontName?: string;
+  hasEOL?: boolean;
+};
+
+function groupTextIntoLines(items: TextItem[]) {
+  const lines = new Map<number, TextItem[]>();
+  for (const item of items) {
+    if (!item.str?.trim() || !item.transform) continue;
+    const y = Math.round(item.transform[5] / 2) * 2;
+    const line = lines.get(y) ?? [];
+    line.push(item);
+    lines.set(y, line);
+  }
+  return [...lines.entries()]
+    .sort(([a], [b]) => b - a)
+    .map(([, line]) => line.sort((a, b) => (a.transform?.[4] ?? 0) - (b.transform?.[4] ?? 0)));
+}
+
+function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number) {
+  const text = line.map((item) => item.str ?? "").join(" ").replace(/\s+/g, " ").trim();
+  const sizes = line.map((item) => Math.abs(item.transform?.[3] ?? 11)).filter(Number.isFinite);
+  const fontSize = sizes.length ? Math.max(...sizes) : 11;
+  const isBold = line.some((item) => /bold|black|demi/i.test(item.fontName ?? ""));
+  const isItalic = line.some((item) => /italic|oblique/i.test(item.fontName ?? ""));
+  const heading = fontSize >= 18 ? HeadingLevel.HEADING_1 : fontSize >= 14 ? HeadingLevel.HEADING_2 : undefined;
+  return new Paragraph({
+    heading,
+    spacing: { after: 100 },
+    children: [new TextRun({
+      text,
+      bold: isBold,
+      italics: isItalic,
+      size: Math.max(18, Math.min(48, Math.round(fontSize * 2))),
+    })],
+    ...(pageIndex > 0 && lineIndex === 0 ? { pageBreakBefore: true } : {}),
+  });
+}
+
+async function loadPdf(bytes: Uint8Array, password?: string) {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = pdfjs.getDocument({ data: bytes, ...(password ? { password } : {}) });
+  const pdf = await task.promise;
+  return { pdf, task };
+}
+
+async function recognizePage(page: import("pdfjs-dist").PDFPageProxy, language: string) {
+  const { createWorker } = await import("tesseract.js");
+  const worker = await createWorker(language);
+  try {
+    const viewport = page.getViewport({ scale: 1.6 });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("OCR canvas is unavailable in this browser.");
+    await page.render({ canvasContext: context, viewport }).promise;
+    const result = await worker.recognize(canvas);
+    return String(result.data.text ?? "").trim();
+  } finally {
+    await worker.terminate();
+  }
+}
+
+export class PdfToWordProcessor {
+  async convert(file: File, options: PdfToWordOptions = {}): Promise<PdfToWordResult> {
+    if (!file.name.toLowerCase().endsWith(".pdf")) throw new Error("Choose a PDF file.");
+    if (file.size === 0) throw new Error("The selected PDF is empty.");
+
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const { pdf, task } = await loadPdf(bytes, options.password);
+    const children: Paragraph[] = [];
+    const ocrPages: number[] = [];
+    const warnings: string[] = [];
+
+    try {
+      for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+        const page = await pdf.getPage(pageNumber);
+        options.onProgress?.({
+          phase: "reading",
+          completed: pageNumber - 1,
+          total: pdf.numPages,
+          message: `Reading page ${pageNumber} of ${pdf.numPages}`,
+        });
+
+        const content = await page.getTextContent();
+        const items = content.items as TextItem[];
+        const lines = groupTextIntoLines(items);
+
+        if (lines.length > 0) {
+          lines.forEach((line, index) => {
+            const paragraph = makeParagraph(line, pageNumber - 1, index);
+            if (paragraph) children.push(paragraph);
+          });
+        } else if (options.enableOcr !== false) {
+          options.onProgress?.({
+            phase: "ocr",
+            completed: ocrPages.length,
+            total: pdf.numPages,
+            message: `Recognizing scanned page ${pageNumber}`,
+          });
+          const recognized = await recognizePage(page, options.ocrLanguage ?? "eng");
+          if (recognized) {
+            ocrPages.push(pageNumber);
+            recognized.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).forEach((line, index) => {
+              children.push(new Paragraph({
+                children: [new TextRun({ text: line })],
+                ...(pageNumber > 1 && index === 0 ? { pageBreakBefore: true } : {}),
+              }));
+            });
+          } else {
+            warnings.push(`Page ${pageNumber} did not contain extractable text.`);
+          }
+        } else {
+          warnings.push(`Page ${pageNumber} appears to be scanned; OCR was disabled.`);
+        }
+      }
+
+      if (children.length === 0) throw new Error("No readable text was found in this PDF.");
+      options.onProgress?.({
+        phase: "generating",
+        completed: 1,
+        total: 1,
+        message: "Building editable Word document",
+      });
+
+      const document = new Document({
+        creator: "iePDF",
+        title: file.name.replace(/\.pdf$/i, ""),
+        sections: [{ children }],
+      });
+      const blob = await Packer.toBlob(document);
+      const outputName = file.name.replace(/\.pdf$/i, "") + ".docx";
+      return {
+        file: new File([blob], outputName, {
+          type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        }),
+        pages: pdf.numPages,
+        ocrPages,
+        warnings: [
+          ...warnings,
+          "PDF-to-Word conversion reconstructs editable text. Complex tables, floating objects, and exact page positioning may require manual adjustment.",
+        ],
+      };
+    } finally {
+      await pdf.destroy();
+      await task.destroy().catch(() => undefined);
+    }
+  }
+}

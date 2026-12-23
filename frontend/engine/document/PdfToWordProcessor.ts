@@ -33,6 +33,11 @@ type OcrWorker = {
   terminate(): Promise<unknown>;
 };
 
+export function pdfPointsToDocxTwips(points: number) {
+  if (!Number.isFinite(points) || points <= 0) return 12240;
+  return Math.max(1440, Math.min(31680, Math.round(points * 20)));
+}
+
 export function groupTextIntoLines(items: TextItem[]) {
   const lines = new Map<number, TextItem[]>();
   for (const item of items) {
@@ -159,7 +164,10 @@ export class PdfToWordProcessor {
       }
       throw error;
     }
-    const children: Paragraph[] = [];
+    const sections: Array<{
+      properties: { page: { size: { width: number; height: number }; margin: { top: number; right: number; bottom: number; left: number } } };
+      children: Paragraph[];
+    }> = [];
     const ocrPages: number[] = [];
     const warnings: string[] = [];
     let ocrWorker: OcrWorker | null = null;
@@ -167,6 +175,8 @@ export class PdfToWordProcessor {
     try {
       for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
         const page = await pdf.getPage(pageNumber);
+        const viewport = page.getViewport({ scale: 1 });
+        const pageChildren: Paragraph[] = [];
         options.onProgress?.({
           phase: "reading",
           completed: pageNumber - 1,
@@ -179,8 +189,8 @@ export class PdfToWordProcessor {
 
         if (lines.length > 0) {
           lines.forEach((line, index) => {
-            const paragraph = makeParagraph(line, pageNumber - 1, index);
-            if (paragraph) children.push(paragraph);
+            const paragraph = makeParagraph(line, 0, index);
+            if (paragraph) pageChildren.push(paragraph);
           });
         } else if (options.enableOcr !== false) {
           options.onProgress?.({
@@ -196,9 +206,8 @@ export class PdfToWordProcessor {
           if (recognized) {
             ocrPages.push(pageNumber);
             recognized.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).forEach((line, index) => {
-              children.push(new Paragraph({
+              pageChildren.push(new Paragraph({
                 children: [new TextRun({ text: line })],
-                ...(pageNumber > 1 && index === 0 ? { pageBreakBefore: true } : {}),
               }));
             });
           } else {
@@ -207,9 +216,23 @@ export class PdfToWordProcessor {
         } else {
           warnings.push(`Page ${pageNumber} appears to be scanned; OCR was disabled.`);
         }
+        if (pageChildren.length > 0) {
+          sections.push({
+            properties: {
+              page: {
+                size: {
+                  width: pdfPointsToDocxTwips(viewport.width),
+                  height: pdfPointsToDocxTwips(viewport.height),
+                },
+                margin: { top: 720, right: 720, bottom: 720, left: 720 },
+              },
+            },
+            children: pageChildren,
+          });
+        }
       }
 
-      if (children.length === 0) throw new Error("No readable text was found in this PDF.");
+      if (sections.length === 0) throw new Error("No readable text was found in this PDF.");
       options.onProgress?.({
         phase: "generating",
         completed: 1,
@@ -220,7 +243,7 @@ export class PdfToWordProcessor {
       const document = new Document({
         creator: "iePDF",
         title: file.name.replace(/\.pdf$/i, ""),
-        sections: [{ children }],
+        sections,
       });
       const blob = await Packer.toBlob(document);
       const outputName = file.name.replace(/\.pdf$/i, "") + ".docx";

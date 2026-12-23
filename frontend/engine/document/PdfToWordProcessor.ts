@@ -206,7 +206,9 @@ export class PdfToWordProcessor {
         const items = content.items as TextItem[];
         const lines = groupTextIntoLines(items);
         const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-        const operatorList = await page.getOperatorList();
+        const operatorList = typeof page.getOperatorList === "function"
+          ? await page.getOperatorList()
+          : { fnArray: [] as number[] };
         const imageOperators = new Set([
           pdfjs.OPS.paintImageXObject,
           pdfjs.OPS.paintInlineImageXObject,

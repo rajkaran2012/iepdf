@@ -9,7 +9,8 @@
     "lint": "eslint",
     "test:watch": "vitest",
     "test": "vitest run",
-    "prebuild": "node scripts/copy-document-wasm.mjs"
+    "prebuild": "node scripts/copy-document-wasm.mjs",
+    "predev": "node scripts/copy-document-wasm.mjs"
   },
   "dependencies": {
     "@embedpdf/engines": "^2.15.0",

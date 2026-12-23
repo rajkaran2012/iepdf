@@ -80,6 +80,35 @@ describe("DOCX archive security validation", () => {
     expect(() => validateDocxArchive(bytes)).toThrow(/safe processing limit/);
   });
 
+  it("rejects DEFLATE output that exceeds misleading ZIP size metadata", () => {
+    const bytes = zipSync({
+      ...validParts,
+      "word/large.xml": new TextEncoder().encode("A".repeat(400_000)),
+    });
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const endRecord = findSignature(bytes, 0x06054b50);
+    const entryCount = view.getUint16(endRecord + 10, true);
+    let central = view.getUint32(endRecord + 16, true);
+    let local = -1;
+
+    for (let index = 0; index < entryCount; index += 1) {
+      const nameLength = view.getUint16(central + 28, true);
+      const extraLength = view.getUint16(central + 30, true);
+      const commentLength = view.getUint16(central + 32, true);
+      const name = new TextDecoder().decode(bytes.subarray(central + 46, central + 46 + nameLength));
+      if (name === "word/large.xml") {
+        local = view.getUint32(central + 42, true);
+        break;
+      }
+      central += 46 + nameLength + extraLength + commentLength;
+    }
+
+    expect(local).toBeGreaterThanOrEqual(0);
+    view.setUint32(central + 24, 1, true);
+    view.setUint32(local + 22, 1, true);
+    expect(() => validateDocxArchive(bytes)).toThrow(/safe processing limit/);
+  });
+
   it("rejects a ZIP entry with a corrupted CRC", () => {
     const bytes = zipSync(validParts);
     const central = findSignature(bytes, 0x02014b50);

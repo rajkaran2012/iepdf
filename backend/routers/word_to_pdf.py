@@ -102,13 +102,22 @@ async def convert_legacy_word_to_pdf(
         _validate_doc_signature(input_path)
 
         soffice = shutil.which("soffice") or shutil.which("libreoffice")
-        if not soffice:
+        sandbox = shutil.which("bwrap")
+        if not soffice or not sandbox:
             raise HTTPException(
                 status_code=503,
                 detail="Legacy DOC conversion is temporarily unavailable. Please try again later.",
             )
 
         command = [
+            sandbox,
+            "--unshare-net",
+            "--ro-bind", "/", "/",
+            "--dev", "/dev",
+            "--proc", "/proc",
+            "--tmpfs", "/tmp",
+            "--bind", workspace, workspace,
+            "--chdir", workspace,
             soffice,
             "--headless",
             "--nologo",
@@ -126,7 +135,7 @@ async def convert_legacy_word_to_pdf(
         safe_env = {
             "PATH": os.environ.get("PATH", ""),
             "HOME": workspace,
-            "TMPDIR": workspace,
+            "TMPDIR": "/tmp",
             "SAL_USE_VCLPLUGIN": "svp",
             "LANG": "C.UTF-8",
             "LC_ALL": "C.UTF-8",

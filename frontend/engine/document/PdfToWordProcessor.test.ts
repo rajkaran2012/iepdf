@@ -265,7 +265,7 @@ describe("mixed scanned page OCR extraction", () => {
     };
     vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
     const worker = {
-      recognize: vi.fn(async () => ({ data: { text: "Invoice Number 1042\\nPayment Received" } })),
+      recognize: vi.fn(async () => ({ data: { text: "Invoice Number 1042\nPayment Received" } })),
       terminate: vi.fn(async () => undefined),
     };
     vi.mocked(createWorker).mockResolvedValueOnce(worker as never);

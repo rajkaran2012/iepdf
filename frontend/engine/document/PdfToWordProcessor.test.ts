@@ -4,6 +4,7 @@ import { PdfToWordProcessor } from "./PdfToWordProcessor";
 vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   GlobalWorkerOptions: {},
   getDocument: vi.fn(),
+  OPS: { paintImageXObject: 1, paintInlineImageXObject: 2, paintJpegXObject: 3 },
 }));
 
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -12,7 +13,7 @@ import { createWorker } from "tesseract.js";
 vi.mock("tesseract.js", () => ({ createWorker: vi.fn() }));
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
-import { buildPdfWordDocument, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips } from "./PdfToWordProcessor";
+import { buildPdfWordDocument, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -125,6 +126,7 @@ describe("scanned PDF OCR conversion", () => {
       getViewport: vi.fn(() => ({ width: 612, height: 792 })),
       getTextContent: vi.fn(async () => ({ items: [] })),
       render: vi.fn(() => ({ promise: Promise.resolve() })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [1] })),
     };
     const pdf = {
       numPages: 1,
@@ -159,5 +161,19 @@ describe("scanned PDF OCR conversion", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("mixed scanned page OCR detection", () => {
+  it("uses OCR when a page has a large image and only sparse selectable text", () => {
+    expect(shouldUseOcrForPage([{ str: "Page 1", transform: [1, 0, 0, 12, 10, 10] }], true)).toBe(true);
+  });
+
+  it("keeps selectable text when a page has no image content", () => {
+    expect(shouldUseOcrForPage([{ str: "A".repeat(100), transform: [1, 0, 0, 12, 10, 10] }], false)).toBe(false);
+  });
+
+  it("uses OCR when no selectable text exists", () => {
+    expect(shouldUseOcrForPage([], false)).toBe(true);
   });
 });

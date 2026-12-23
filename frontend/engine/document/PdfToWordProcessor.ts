@@ -100,7 +100,7 @@ async function recognizePage(
   canvas.height = Math.ceil(viewport.height);
   const context = canvas.getContext("2d");
   if (!context) throw new Error("OCR canvas is unavailable in this browser.");
-  await page.render({ canvasContext: context, viewport }).promise;
+  await page.render({ canvas, canvasContext: context, viewport }).promise;
   try {
     return String((await worker.recognize(canvas)).data.text ?? "").trim();
   } finally {

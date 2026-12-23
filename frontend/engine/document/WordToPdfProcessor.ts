@@ -1,5 +1,7 @@
+import { convert } from "docx-to-pdf-wasm";
+
 export type WordToPdfProgress = {
-  phase: "loading-engine" | "converting";
+  phase: "loading-engine" | "converting" | "uploading";
   percent: number;
   message: string;
 };
@@ -9,78 +11,65 @@ export type WordToPdfResult = {
   sourceName: string;
 };
 
-export class WordToPdfProcessor {
-  private converter: {
-    initialize(): Promise<void>;
-    convert(
-      data: Uint8Array,
-      options: { outputFormat: string },
-      filename: string,
-    ): Promise<{ data: Uint8Array | ArrayBuffer; filename?: string; mimeType?: string }>;
-  } | null = null;
+export type WordToPdfOptions = {
+  signal?: AbortSignal;
+  onProgress?: (progress: WordToPdfProgress) => void;
+};
 
-  async initialize(onProgress?: (progress: WordToPdfProgress) => void) {
-    if (this.converter) return;
-    if (!("crossOriginIsolated" in window) || !window.crossOriginIsolated) {
-      throw new Error(
-        "Your browser session does not support the isolated document-conversion engine. Please use an up-to-date Chrome or Edge browser.",
-      );
-    }
-    onProgress?.({
-      phase: "loading-engine",
-      percent: 0,
-      message: "Loading the private document conversion engine (first use may be large)…",
-    });
-    const { WorkerBrowserConverter, createWasmPaths } = await import(
-      "@matbee/libreoffice-converter/browser"
-    );
-    const converter = new WorkerBrowserConverter({
-      ...createWasmPaths("/wasm/"),
-      onProgress: (info: { percent?: number; message?: string }) => {
-        onProgress?.({
-          phase: "loading-engine",
-          percent: Math.max(0, Math.min(100, Number(info.percent ?? 0))),
-          message: info.message ?? "Preparing conversion engine",
-        });
-      },
-    });
-    await converter.initialize();
-    this.converter = converter;
+let wasmModulePromise: Promise<WebAssembly.Module> | null = null;
+
+async function getWasmModule() {
+  if (!wasmModulePromise) {
+    wasmModulePromise = fetch("/wasm/docx-to-pdf.wasm", { cache: "force-cache" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("The Word conversion engine could not be loaded.");
+        return WebAssembly.compile(await response.arrayBuffer());
+      })
+      .catch((error) => {
+        wasmModulePromise = null;
+        throw error;
+      });
   }
+  return wasmModulePromise;
+}
 
-  async convert(
-    file: File,
-    onProgress?: (progress: WordToPdfProgress) => void,
-  ): Promise<WordToPdfResult> {
+function outputFile(bytes: Uint8Array, sourceName: string) {
+  if (bytes.length < 5 || new TextDecoder("ascii").decode(bytes.slice(0, 5)) !== "%PDF-") {
+    throw new Error("The conversion engine did not produce a valid PDF.");
+  }
+  const name = sourceName.replace(/\.(docx?|DOCX?)$/i, "") + ".pdf";
+  return new File([bytes], name, { type: "application/pdf" });
+}
+
+export class WordToPdfProcessor {
+  async convert(file: File, options: WordToPdfOptions = {}): Promise<WordToPdfResult> {
     const extension = file.name.split(".").pop()?.toLowerCase();
     if (extension !== "doc" && extension !== "docx") {
       throw new Error("Choose a DOC or DOCX file. Macro-enabled DOCM files are not supported.");
     }
     if (file.size === 0) throw new Error("The selected Word document is empty.");
-    await this.initialize(onProgress);
-    if (!this.converter) throw new Error("The document conversion engine could not be initialized.");
+    if (options.signal?.aborted) throw new DOMException("Conversion cancelled.", "AbortError");
 
-    onProgress?.({
-      phase: "converting",
-      percent: 0,
-      message: "Converting Word document to PDF",
-    });
-    const input = new Uint8Array(await file.arrayBuffer());
-    const result = await this.converter.convert(
-      input,
-      { outputFormat: "pdf" },
-      file.name,
-    );
-    const bytes = result.data instanceof Uint8Array
-      ? result.data
-      : new Uint8Array(result.data);
-    if (bytes.length < 5 || new TextDecoder("ascii").decode(bytes.slice(0, 5)) !== "%PDF-") {
-      throw new Error("The conversion engine did not produce a valid PDF.");
+    if (extension === "docx") {
+      options.onProgress?.({
+        phase: "loading-engine",
+        percent: 0,
+        message: "Loading the private DOCX conversion engine",
+      });
+      const wasmModule = await getWasmModule();
+      if (options.signal?.aborted) throw new DOMException("Conversion cancelled.", "AbortError");
+      options.onProgress?.({
+        phase: "converting",
+        percent: 20,
+        message: "Converting DOCX locally in your browser",
+      });
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const result = await convert(wasmModule, bytes);
+      return { sourceName: file.name, file: outputFile(new Uint8Array(result), file.name) };
     }
-    const outputName = file.name.replace(/\.(docx?|DOCX?)$/i, "") + ".pdf";
-    return {
-      sourceName: file.name,
-      file: new File([bytes], outputName, { type: "application/pdf" }),
-    };
+
+    throw new Error(
+      "Legacy DOC conversion requires the secure LibreOffice server worker. That worker is not enabled yet; DOCX files can be converted privately in your browser.",
+    );
   }
 }

@@ -311,8 +311,11 @@ export class PdfToWordProcessor {
         ],
       };
     } finally {
-      if (ocrWorker) await ocrWorker.terminate();
-      await pdf.destroy();
+      try {
+        if (ocrWorker) await ocrWorker.terminate();
+      } finally {
+        await pdf.destroy();
+      }
     }
   }
 }

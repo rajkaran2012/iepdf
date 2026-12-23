@@ -3,7 +3,7 @@ export type ToolDefinition = {
   shortTitle: string;
   href: string;
   description: string;
-  icon: "merge" | "split" | "compress" | "pdf-to-jpg" | "jpg-to-pdf";
+  icon: "merge" | "split" | "compress" | "pdf-to-jpg" | "jpg-to-pdf" | "pdf-to-word" | "word-to-pdf";
   featured?: boolean;
 };
 
@@ -46,6 +46,22 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     href: "/jpg-to-pdf",
     description: "Create a PDF from JPG or PNG images.",
     icon: "jpg-to-pdf",
+    featured: true,
+  },
+  {
+    title: "PDF to Word",
+    shortTitle: "PDF → Word",
+    href: "/pdf-to-word",
+    description: "Convert PDF documents into editable Word files with OCR support.",
+    icon: "pdf-to-word",
+    featured: true,
+  },
+  {
+    title: "Word to PDF",
+    shortTitle: "Word → PDF",
+    href: "/word-to-pdf",
+    description: "Convert DOC and DOCX documents into searchable PDF files.",
+    icon: "word-to-pdf",
     featured: true,
   },
 ];

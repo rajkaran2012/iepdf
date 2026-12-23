@@ -47,22 +47,26 @@ function groupTextIntoLines(items: TextItem[]) {
 }
 
 function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number) {
-  const text = line.map((item) => item.str ?? "").join(" ").replace(/\s+/g, " ").trim();
+  const text = line.map((item) => item.str ?? "").join("").replace(/\s+/g, " ").trim();
   if (!text) return null;
   const sizes = line.map((item) => Math.abs(item.transform?.[3] ?? 11)).filter(Number.isFinite);
   const fontSize = sizes.length ? Math.max(...sizes) : 11;
-  const isBold = line.some((item) => /bold|black|demi/i.test(item.fontName ?? ""));
-  const isItalic = line.some((item) => /italic|oblique/i.test(item.fontName ?? ""));
   const heading = fontSize >= 18 ? HeadingLevel.HEADING_1 : fontSize >= 14 ? HeadingLevel.HEADING_2 : undefined;
+  const children = line
+    .filter((item) => Boolean(item.str))
+    .map((item) => {
+      const itemSize = Math.abs(item.transform?.[3] ?? fontSize);
+      return new TextRun({
+        text: item.str ?? "",
+        bold: /bold|black|demi/i.test(item.fontName ?? ""),
+        italics: /italic|oblique/i.test(item.fontName ?? ""),
+        size: Math.max(18, Math.min(48, Math.round(itemSize * 2))),
+      });
+    });
   return new Paragraph({
     heading,
     spacing: { after: 100 },
-    children: [new TextRun({
-      text,
-      bold: isBold,
-      italics: isItalic,
-      size: Math.max(18, Math.min(48, Math.round(fontSize * 2))),
-    })],
+    children,
     ...(pageIndex > 0 && lineIndex === 0 ? { pageBreakBefore: true } : {}),
   });
 }

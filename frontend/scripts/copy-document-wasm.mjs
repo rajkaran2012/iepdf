@@ -1,4 +1,5 @@
 import { cpSync, existsSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,7 +20,11 @@ copy(
   resolve(root, "public/tesseract/worker.min.js"),
 );
 
-const coreSource = resolve(root, "node_modules/tesseract.js-core");
+const require = createRequire(resolve(root, "package.json"));
+const tesseractCoreEntry = require.resolve("tesseract.js-core", {
+  paths: [resolve(root, "node_modules/tesseract.js")],
+});
+const coreSource = dirname(tesseractCoreEntry);
 const coreDestination = resolve(root, "public/tesseract/core");
 for (const name of [
   "tesseract-core.wasm.js",

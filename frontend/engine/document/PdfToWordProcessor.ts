@@ -33,7 +33,7 @@ type OcrWorker = {
   terminate(): Promise<unknown>;
 };
 
-function groupTextIntoLines(items: TextItem[]) {
+export function groupTextIntoLines(items: TextItem[]) {
   const lines = new Map<number, TextItem[]>();
   for (const item of items) {
     if (!item.str?.trim() || !item.transform) continue;

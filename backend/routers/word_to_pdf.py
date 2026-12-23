@@ -15,7 +15,12 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from config import TEMP_FOLDER
-from security.tool_access import VisitorContext, effective_visitor_tool_limit, require_tool_access
+from security.tool_access import (
+    VisitorContext,
+    effective_visitor_tool_limit,
+    enforce_tool_access_for_visitor,
+    require_tool_access,
+)
 
 router = APIRouter()
 
@@ -67,6 +72,7 @@ async def convert_legacy_word_to_pdf(
             detail="This secure server endpoint accepts legacy DOC files only. DOCX files are converted locally in your browser.",
         )
 
+    await enforce_tool_access_for_visitor(visitor, "word-to-pdf", [file])
     limits = effective_visitor_tool_limit(visitor, "word-to-pdf")
     os.makedirs(TEMP_FOLDER, exist_ok=True)
     workspace = tempfile.mkdtemp(prefix="word-to-pdf-", dir=TEMP_FOLDER)

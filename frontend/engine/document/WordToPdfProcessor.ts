@@ -1,4 +1,5 @@
 import { convert } from "docx-to-pdf-wasm";
+import { inflateSync } from "fflate";
 import { API_URL } from "@/lib/api";
 import { getAccessToken, initializeAuth } from "@/lib/auth";
 import { getAnonymousAccessToken } from "@/lib/anonymousAuth";
@@ -19,6 +20,17 @@ export type WordToPdfOptions = {
   onProgress?: (progress: WordToPdfProgress) => void;
 };
 
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
 export function validateDocxArchive(bytes: Uint8Array) {
   if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
     throw new Error("The selected file is not a valid DOCX ZIP container.");
@@ -33,6 +45,10 @@ export function validateDocxArchive(bytes: Uint8Array) {
     }
   }
   if (endRecord < 0) throw new Error("The DOCX package directory is missing or corrupted.");
+  const commentLength = view.getUint16(endRecord + 20, true);
+  if (endRecord + 22 + commentLength !== bytes.length) {
+    throw new Error("The DOCX package has an invalid ZIP end record.");
+  }
   const diskNumber = view.getUint16(endRecord + 4, true);
   const directoryDisk = view.getUint16(endRecord + 6, true);
   const entriesOnDisk = view.getUint16(endRecord + 8, true);
@@ -42,7 +58,7 @@ export function validateDocxArchive(bytes: Uint8Array) {
   if (
     diskNumber !== 0 || directoryDisk !== 0 || entriesOnDisk !== entries ||
     entries < 1 || entries > 10_000 || centralOffset >= bytes.length ||
-    centralOffset + centralSize > endRecord
+    centralOffset + centralSize !== endRecord
   ) {
     throw new Error("The DOCX package contains an unsupported or invalid ZIP directory.");
   }
@@ -54,25 +70,34 @@ export function validateDocxArchive(bytes: Uint8Array) {
       throw new Error("The DOCX package directory is invalid.");
     }
     const flags = view.getUint16(cursor + 8, true);
+    const method = view.getUint16(cursor + 10, true);
+    const expectedCrc = view.getUint32(cursor + 16, true);
     const compressed = view.getUint32(cursor + 20, true);
     const uncompressed = view.getUint32(cursor + 24, true);
     const nameLength = view.getUint16(cursor + 28, true);
     const extraLength = view.getUint16(cursor + 30, true);
-    const commentLength = view.getUint16(cursor + 32, true);
+    const entryCommentLength = view.getUint16(cursor + 32, true);
     const startDisk = view.getUint16(cursor + 34, true);
     const externalAttributes = view.getUint32(cursor + 38, true);
     const localHeaderOffset = view.getUint32(cursor + 42, true);
     const nameStart = cursor + 46;
     const nameEnd = nameStart + nameLength;
-    const nextEntry = nameEnd + extraLength + commentLength;
+    const nextEntry = nameEnd + extraLength + entryCommentLength;
     if (
       nameEnd > endRecord || nextEntry > endRecord || startDisk !== 0 ||
       localHeaderOffset + 30 > centralOffset || (flags & 1) !== 0 ||
+      (flags & ~(0x0008 | 0x0800 | (method === 8 ? 0x0006 : 0))) !== 0 ||
+      (method !== 0 && method !== 8) ||
       compressed === 0xffffffff || uncompressed === 0xffffffff ||
       view.getUint32(localHeaderOffset, true) !== 0x04034b50
     ) {
       throw new Error("The DOCX package uses encryption or unsupported ZIP extensions.");
     }
+    const localFlags = view.getUint16(localHeaderOffset + 6, true);
+    const localMethod = view.getUint16(localHeaderOffset + 8, true);
+    const localCrc = view.getUint32(localHeaderOffset + 14, true);
+    const localCompressed = view.getUint32(localHeaderOffset + 18, true);
+    const localUncompressed = view.getUint32(localHeaderOffset + 22, true);
     const localNameLength = view.getUint16(localHeaderOffset + 26, true);
     const localExtraLength = view.getUint16(localHeaderOffset + 28, true);
     const localNameStart = localHeaderOffset + 30;
@@ -81,14 +106,14 @@ export function validateDocxArchive(bytes: Uint8Array) {
     if (
       localNameEnd > centralOffset || localDataStart > centralOffset ||
       localDataStart + compressed > centralOffset ||
-      view.getUint16(localHeaderOffset + 6, true) !== flags ||
-      view.getUint16(localHeaderOffset + 8, true) !== view.getUint16(cursor + 10, true) ||
-      localNameLength !== nameLength
+      localFlags !== flags || localMethod !== method || localNameLength !== nameLength ||
+      ((flags & 0x0008) === 0 &&
+        (localCrc !== expectedCrc || localCompressed !== compressed || localUncompressed !== uncompressed))
     ) {
       throw new Error("The DOCX package contains inconsistent ZIP entry headers.");
     }
-    const name = new TextDecoder().decode(bytes.slice(nameStart, nameEnd));
-    const localName = new TextDecoder().decode(bytes.slice(localNameStart, localNameEnd));
+    const name = new TextDecoder().decode(bytes.subarray(nameStart, nameEnd));
+    const localName = new TextDecoder().decode(bytes.subarray(localNameStart, localNameEnd));
     if (localName !== name) {
       throw new Error("The DOCX package contains inconsistent ZIP entry filenames.");
     }
@@ -102,6 +127,16 @@ export function validateDocxArchive(bytes: Uint8Array) {
     }
     if (/vbaProject\.bin$/i.test(name)) {
       throw new Error("Macro-enabled Word documents are not supported.");
+    }
+    const compressedData = bytes.subarray(localDataStart, localDataStart + compressed);
+    let uncompressedData: Uint8Array;
+    try {
+      uncompressedData = method === 0 ? compressedData : inflateSync(compressedData);
+    } catch {
+      throw new Error("The DOCX package contains a corrupted ZIP entry.");
+    }
+    if (uncompressedData.length !== uncompressed || crc32(uncompressedData) !== expectedCrc) {
+      throw new Error("The DOCX package contains a ZIP entry with invalid size or checksum.");
     }
     names.add(name);
     expandedBytes += uncompressed;
@@ -168,7 +203,7 @@ export class WordToPdfProcessor {
       const token = getAccessToken() ?? await getAnonymousAccessToken();
       const form = new FormData();
       form.append("file", file, file.name);
-      const response = await fetch(`${API_URL.replace(/\/+$/, "")}/word-to-pdf`, {
+      const response = await fetch(`${API_URL.replace(/\\/+$/, "")}/word-to-pdf`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
         body: form,
@@ -194,8 +229,6 @@ export class WordToPdfProcessor {
       };
     }
 
-    // Validate the untrusted ZIP package before loading the conversion runtime.
-    // This rejects malformed archives and macro-enabled packages as early as possible.
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (options.signal?.aborted) throw new DOMException("Conversion cancelled.", "AbortError");
     validateDocxArchive(bytes);

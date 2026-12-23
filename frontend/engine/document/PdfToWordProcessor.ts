@@ -133,7 +133,25 @@ export class PdfToWordProcessor {
     if (new TextDecoder("ascii").decode(bytes.slice(0, 5)) !== "%PDF-") {
       throw new Error("The selected file does not contain a valid PDF signature.");
     }
-    const pdf = await loadPdf(bytes, options.password);
+    let pdf: Awaited<ReturnType<typeof loadPdf>>;
+    try {
+      pdf = await loadPdf(bytes, options.password);
+    } catch (error) {
+      if (error instanceof Error && error.name === "PasswordException") {
+        const code = "code" in error && typeof error.code === "number" ? error.code : 0;
+        if (code === 1) {
+          throw new Error("This PDF is password-protected. Enter its password and try again.");
+        }
+        if (code === 2) {
+          throw new Error("The PDF password is incorrect. Check the password and try again.");
+        }
+        throw new Error("The PDF is password-protected or the supplied password could not be verified.");
+      }
+      if (error instanceof Error && /Invalid PDF|InvalidPDFException/i.test(error.name + " " + error.message)) {
+        throw new Error("This PDF is damaged or has an unsupported structure.");
+      }
+      throw error;
+    }
     const children: Paragraph[] = [];
     const ocrPages: number[] = [];
     const warnings: string[] = [];

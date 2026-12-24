@@ -85,8 +85,13 @@ export function splitLineAtColumnGaps(line: TextItem[], pageWidth: number) {
  */
 export function detectTwoColumnLayout(lines: TextItem[][], pageWidth: number) {
   if (!Number.isFinite(pageWidth) || pageWidth <= 0) return null;
+  // Include every positioned fragment, not just the first fragment on each
+  // baseline. Two-column PDFs commonly place left and right text on the same
+  // baseline, so a line-level first-item scan hides the right-column starts.
   const starts = lines
-    .map((line) => line.find((item) => Boolean(item.str?.trim()))?.transform?.[4])
+    .flatMap((line) => line
+      .filter((item) => Boolean(item.str?.trim()))
+      .map((item) => item.transform?.[4]))
     .filter((x): x is number => typeof x === "number" && Number.isFinite(x))
     .sort((a, b) => a - b);
   if (starts.length < 4) return null;
@@ -101,10 +106,16 @@ export function detectTwoColumnLayout(lines: TextItem[][], pageWidth: number) {
       bestIndex = index;
     }
   }
-  if (bestIndex < 2 || starts.length - bestIndex < 2 || bestGap < minimumGutter) {
-    return null;
-  }
-  return { columnCount: 2 as const, splitX: (starts[bestIndex - 1] + starts[bestIndex]) / 2 };
+  if (bestIndex < 0 || bestGap < minimumGutter) return null;
+  const splitX = (starts[bestIndex - 1] + starts[bestIndex]) / 2;
+  const leftLineCount = lines.filter((line) =>
+    line.some((item) => (item.transform?.[4] ?? Number.POSITIVE_INFINITY) < splitX),
+  ).length;
+  const rightLineCount = lines.filter((line) =>
+    line.some((item) => (item.transform?.[4] ?? Number.NEGATIVE_INFINITY) >= splitX),
+  ).length;
+  if (leftLineCount < 2 || rightLineCount < 2) return null;
+  return { columnCount: 2 as const, splitX };
 }
 
 export function shouldUseOcrForPage(items: TextItem[], hasImageContent: boolean) {
@@ -220,8 +231,8 @@ type PdfWordSection = {
     page: {
       size: { width: number; height: number };
       margin: { top: number; right: number; bottom: number; left: number };
-      column?: { count: number; space: number };
     };
+    column?: { count: number; space: number };
   };
   children: Paragraph[];
 };
@@ -295,10 +306,20 @@ export class PdfToWordProcessor {
         // two real columns instead of preserving the PDF's row-wise coordinates.
         const columnLayout = detectTwoColumnLayout(lines, viewport.width);
         const orderedLines = columnLayout
-          ? [
-              ...lines.filter((line) => (line[0]?.transform?.[4] ?? 0) < columnLayout.splitX),
-              ...lines.filter((line) => (line[0]?.transform?.[4] ?? 0) >= columnLayout.splitX),
-            ]
+          ? (() => {
+              const leftColumn: TextItem[][] = [];
+              const rightColumn: TextItem[][] = [];
+              for (const line of lines) {
+                // A PDF baseline can contain fragments from both columns.
+                // Split those fragments before applying column-first reading
+                // order; otherwise the output interleaves both columns by row.
+                for (const fragmentLine of splitLineAtColumnGaps(line, viewport.width)) {
+                  const startX = fragmentLine[0]?.transform?.[4] ?? 0;
+                  (startX < columnLayout.splitX ? leftColumn : rightColumn).push(fragmentLine);
+                }
+              }
+              return [...leftColumn, ...rightColumn];
+            })()
           : lines;
 
         // Keep selectable text even when a page also needs OCR. OCR supplements
@@ -349,8 +370,8 @@ export class PdfToWordProcessor {
                   height: pdfPointsToDocxTwips(viewport.height),
                 },
                 margin: { top: 720, right: 720, bottom: 720, left: 720 },
-                ...(columnLayout ? { column: { count: 2, space: 720 } } : {}),
               },
+              ...(columnLayout ? { column: { count: 2, space: 720 } } : {}),
             },
             children: pageChildren,
           });

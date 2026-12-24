@@ -117,7 +117,7 @@ describe("extractPageImageResources", () => {
     expect(result).toEqual([]);
   });
 
-  it("rejects a resource lookup when PDF.js reports an unresolved object", async () => {
+  it("skips an image when PDF.js reports that its resource is unavailable", async () => {
     const objs = {
       get: vi.fn((_id: string, _callback?: (value: unknown) => void, onError?: (error: unknown) => void) => {
         queueMicrotask(() => onError?.(new Error("resource failed")));
@@ -129,6 +129,6 @@ describe("extractPageImageResources", () => {
       { fnArray: [10], argsArray: [["img_missing", 20, 20]] },
       { objs, commonObjs: cache() },
       operators,
-    )).rejects.toThrow("resource failed");
+    )).resolves.toEqual([]);
   });
 });

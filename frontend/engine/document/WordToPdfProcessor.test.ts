@@ -187,6 +187,7 @@ describe("WordToPdfProcessor DOCX conversion pipeline", () => {
     convertMock.mockImplementationOnce(() => new Promise<Uint8Array>((resolve) => {
       resolveConversion = resolve;
     }));
+    convertMock.mockClear();
     const controller = new AbortController();
     const conversion = new WordToPdfProcessor().convert(createDocxFile(), {
       signal: controller.signal,

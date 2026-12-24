@@ -78,6 +78,7 @@ jobs:
           docker run --rm --entrypoint sh iepdf-backend-integration -ec '
             command -v soffice
             command -v bwrap
+            command -v prlimit
             command -v gs
             command -v pdftoppm
 
@@ -85,20 +86,22 @@ jobs:
             trap "rm -rf \"$work\"" EXIT
             mkdir -p "$work/output" "$work/profile"
 
-            cat > "$work/fixture.rtf" <<'"'"'RTF'"'"'
+            cat > "$work/fixture.rtf" <<'RTF'
             {\rtf1\ansi\deff0 {\fonttbl {\f0 Liberation Serif;}}\f0\fs24 iePDF legacy DOC integration fixture.}
             RTF
-
             soffice --headless --nologo --nodefault --nolockcheck --norestore \
               --convert-to doc --outdir "$work" "$work/fixture.rtf"
             test -s "$work/fixture.doc"
 
-            bwrap --unshare-net --ro-bind / / --dev /dev --proc /proc \
-              --tmpfs /tmp --bind "$work" "$work" --chdir "$work" \
-              soffice --headless --nologo --nodefault --nolockcheck --norestore \
-              "-env:UserInstallation=file://$work/profile" \
-              --convert-to pdf:writer_pdf_Export --outdir "$work/output" "$work/fixture.doc"
+            prlimit --as=2147483648 --cpu=90 --fsize=536870912 \
+              --nproc=64 --nofile=256 --core=0 -- \
+              bwrap --die-with-parent --new-session --unshare-net \
+                --ro-bind / / --dev /dev --proc /proc \
+                --tmpfs /tmp --bind "$work" "$work" --chdir "$work" \
+                soffice --headless --nologo --nodefault --nolockcheck --norestore \
+                  "-env:UserInstallation=file://$work/profile" \
+                  --convert-to pdf:writer_pdf_Export --outdir "$work/output" "$work/fixture.doc"
 
             test -s "$work/output/fixture.pdf"
-            python -c "from pypdf import PdfReader; p=PdfReader(\"$work/output/fixture.pdf\", strict=True); assert len(p.pages) > 0; print(\"Legacy DOC sandbox conversion passed\")"
+            python -c "from pypdf import PdfReader; p=PdfReader(\"$work/output/fixture.pdf\", strict=True); assert len(p.pages) > 0; print(\"Resource-limited legacy DOC conversion passed\")"
           '

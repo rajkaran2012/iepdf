@@ -42,6 +42,7 @@ export function groupOcrWordsIntoLines(words: OcrWordBox[]): PositionedOcrLine[]
       right: word.bbox.x1,
       bottom: word.bbox.y1,
       centerY: (word.bbox.y0 + word.bbox.y1) / 2,
+      width: word.bbox.x1 - word.bbox.x0,
       height: word.bbox.y1 - word.bbox.y0,
     }))
     .sort((a, b) => a.centerY - b.centerY || a.left - b.left);

@@ -304,33 +304,11 @@ export class PdfToWordProcessor {
         const hasImageContent = operatorList.fnArray.some((operator) => imageOperators.has(operator));
         const useOcr = shouldUseOcrForPage(items, hasImageContent);
 
-        // When the page has strong two-column evidence, order text by column
-        // (top-to-bottom in the left column, then top-to-bottom in the right).
-        // Word's section column layout then flows the editable paragraphs into
-        // two real columns instead of preserving the PDF's row-wise coordinates.
-        const columnLayout = detectTwoColumnLayout(lines, viewport.width);
-        const orderedLines = columnLayout
-          ? (() => {
-              const leftColumn: TextItem[][] = [];
-              const rightColumn: TextItem[][] = [];
-              for (const line of lines) {
-                // A PDF baseline can contain fragments from both columns.
-                // Split those fragments before applying column-first reading
-                // order; otherwise the output interleaves both columns by row.
-                for (const fragmentLine of splitLineAtColumnGaps(line, viewport.width)) {
-                  const startX = fragmentLine[0]?.transform?.[4] ?? 0;
-                  (startX < columnLayout.splitX ? leftColumn : rightColumn).push(fragmentLine);
-                }
-              }
-              return [...leftColumn, ...rightColumn];
-            })()
-          : lines;
-
         // OCR is supplementary for mixed pages and primary for scanned pages.
         // Keep word-level bounding boxes, convert their rendered-canvas coordinates
         // back to PDF points, and merge them with selectable text before creating
         // paragraphs so OCR content follows its approximate original page position.
-        let ocrLines: TextItem[] = [];
+        let ocrLines: TextItem[][] = [];
         if (useOcr && options.enableOcr !== false) {
           options.onProgress?.({
             phase: "ocr",
@@ -355,7 +333,7 @@ export class PdfToWordProcessor {
                 const comparable = line.text.replace(/\\s+/g, "").toLocaleLowerCase();
                 return comparable.length > 0 && !existingLines.has(comparable);
               })
-              .map((line) => ({
+.map((line) => [{
                 str: line.text,
                 width: line.width / scale,
                 transform: [
@@ -364,7 +342,7 @@ export class PdfToWordProcessor {
                   viewport.height - (line.top + line.height) / scale,
                 ],
                 fontName: "OCR",
-              }));
+} ]));
           } else {
             warnings.push(`Page ${pageNumber} did not contain recognizable text.`);
           }

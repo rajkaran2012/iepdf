@@ -54,6 +54,19 @@ class WordToPdfEndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("valid legacy Word DOC", response.json()["detail"])
 
+    def test_rejects_doc_exceeding_plan_file_size_and_cleans_workspace(self):
+        valid_doc = word_to_pdf.DOC_OLE_SIGNATURE + b"x"
+        with patch.object(word_to_pdf, "enforce_tool_access_for_visitor", new=AsyncMock()):
+            with patch.object(word_to_pdf, "effective_visitor_tool_limit", return_value=SimpleNamespace(max_file_size_bytes=8)):
+                response = self.client.post(
+                    "/word-to-pdf",
+                    files={"file": ("sample.doc", io.BytesIO(valid_doc), "application/msword")},
+                )
+
+        self.assertEqual(response.status_code, 413)
+        self.assertIn("per-file size limit", response.json()["detail"])
+        self.assertEqual(list(Path(self.workspace.name).iterdir()), [])
+
     def test_returns_controlled_unavailable_when_sandbox_is_missing(self):
         valid_doc = word_to_pdf.DOC_OLE_SIGNATURE + b"test-data"
         with patch.object(word_to_pdf, "enforce_tool_access_for_visitor", new=AsyncMock()):
@@ -123,6 +136,34 @@ class WordToPdfEndpointTests(unittest.TestCase):
         self.assertEqual(response.headers["content-type"], "application/pdf")
         self.assertIn('filename="sample.pdf"', response.headers["content-disposition"])
         self.assertEqual(response.content, expected_pdf)
+        self.assertEqual(list(Path(self.workspace.name).iterdir()), [])
+
+    def test_rejects_converted_pdf_over_output_limit_and_cleans_workspace(self):
+        valid_doc = word_to_pdf.DOC_OLE_SIGNATURE + b"test-data"
+
+        async def create_oversized_output(command, *, cwd, env):
+            output_dir = Path(command[command.index("--outdir") + 1])
+            output_dir.mkdir(parents=True, exist_ok=True)
+            (output_dir / "sample.pdf").write_bytes(b"%PDF-" + b"x" * 32)
+            return 0
+
+        tool_paths = {
+            "soffice": "/usr/bin/soffice",
+            "bwrap": "/usr/bin/bwrap",
+            "prlimit": "/usr/bin/prlimit",
+        }
+        with patch.object(word_to_pdf, "MAX_OUTPUT_PDF_BYTES", 16):
+            with patch.object(word_to_pdf, "enforce_tool_access_for_visitor", new=AsyncMock()):
+                with patch.object(word_to_pdf, "effective_visitor_tool_limit", return_value=SimpleNamespace(max_file_size_bytes=1024)):
+                    with patch.object(word_to_pdf.shutil, "which", side_effect=tool_paths.get):
+                        with patch.object(word_to_pdf, "_run_bounded_conversion", new=AsyncMock(side_effect=create_oversized_output)):
+                            response = self.client.post(
+                                "/word-to-pdf",
+                                files={"file": ("sample.doc", io.BytesIO(valid_doc), "application/msword")},
+                            )
+
+        self.assertEqual(response.status_code, 413)
+        self.assertIn("output limit", response.json()["detail"])
         self.assertEqual(list(Path(self.workspace.name).iterdir()), [])
 
     def test_pdf_output_validator_accepts_readable_pdf(self):

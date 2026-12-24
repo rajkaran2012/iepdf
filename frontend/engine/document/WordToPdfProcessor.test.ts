@@ -126,6 +126,8 @@ describe("DOCX archive security validation", () => {
       const entryCommentLength = view.getUint16(central + 32, true);
       if (index === 0) {
         view.setUint16(central + 8, view.getUint16(central + 8, true) | 0x0008, true);
+      } else {
+        view.setUint32(central + 42, view.getUint32(central + 42, true) + descriptor.length, true);
       }
       central += 46 + entryNameLength + entryExtraLength + entryCommentLength;
     }

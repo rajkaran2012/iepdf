@@ -176,8 +176,20 @@ export default function DocumentConversionWorkspace({ mode }: { mode: Mode }) {
     const completed = files.filter((item) => item.output);
     if (!completed.length) return;
     const entries: Record<string, Uint8Array> = {};
+    const usedNames = new Set<string>();
     for (const item of completed) {
-      entries[item.output!.name] = new Uint8Array(await item.output!.arrayBuffer());
+      const originalName = item.output!.name.replace(/[\\/]/g, "_").trim() || "converted-file";
+      const extensionIndex = originalName.lastIndexOf(".");
+      const baseName = extensionIndex > 0 ? originalName.slice(0, extensionIndex) : originalName;
+      const extension = extensionIndex > 0 ? originalName.slice(extensionIndex) : "";
+      let archiveName = originalName;
+      let duplicateIndex = 2;
+      while (usedNames.has(archiveName.toLowerCase())) {
+        archiveName = `${baseName} (${duplicateIndex})${extension}`;
+        duplicateIndex += 1;
+      }
+      usedNames.add(archiveName.toLowerCase());
+      entries[archiveName] = new Uint8Array(await item.output!.arrayBuffer());
     }
     const archive = zipSync(entries, { level: 6 });
     downloadFile(new File([archive], mode + "-converted.zip", { type: "application/zip" }));

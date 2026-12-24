@@ -18,6 +18,8 @@ const operators = {
   paintImageXObject: 10,
   paintJpegXObject: 11,
   paintInlineImageXObject: 12,
+  paintInlineImageXObjectGroup: 13,
+  paintImageXObjectRepeat: 14,
 };
 
 describe("extractPageImageResources", () => {
@@ -96,6 +98,57 @@ describe("extractPageImageResources", () => {
       data: inline,
       source: "inline",
     }]);
+  });
+
+  it("preserves placement maps for optimized inline image groups", async () => {
+    const atlas = { width: 40, height: 20, kind: 2, data: new Uint8Array(40 * 20 * 4) };
+    const map = [
+      { x: 1, y: 1, w: 8, h: 6, transform: [1, 0, 0, 1, 12, 18] },
+      { x: 12, y: 1, w: 10, h: 7, transform: [1, 0, 0, 1, 30, 18] },
+    ];
+
+    const result = await extractPageImageResources(
+      { fnArray: [13], argsArray: [[atlas, map]] },
+      { objs: cache(), commonObjs: cache() },
+      operators,
+    );
+
+    expect(result).toEqual([{
+      id: "inline-group:0",
+      width: 40,
+      height: 20,
+      data: atlas,
+      source: "inline-group",
+      placements: [
+        { x: 1, y: 1, width: 8, height: 6, transform: [1, 0, 0, 1, 12, 18] },
+        { x: 12, y: 1, width: 10, height: 7, transform: [1, 0, 0, 1, 30, 18] },
+      ],
+    }]);
+  });
+
+  it("retrieves repeated image resources and preserves every placement", async () => {
+    const image = { width: 12, height: 8, data: new Uint8Array(12 * 8 * 4) };
+    const objs = cache({ img_repeat: image });
+    const positions = new Float32Array([10, 20, 40, 60]);
+
+    const result = await extractPageImageResources(
+      { fnArray: [14], argsArray: [["img_repeat", 2, 3, positions]] },
+      { objs, commonObjs: cache() },
+      operators,
+    );
+
+    expect(result).toEqual([{
+      id: "img_repeat",
+      width: 12,
+      height: 8,
+      data: image,
+      source: "repeat",
+      placements: [
+        { x: 10, y: 20, width: 24, height: 24 },
+        { x: 40, y: 60, width: 24, height: 24 },
+      ],
+    }]);
+    expect(objs.get).toHaveBeenCalledOnce();
   });
 
   it("skips invalid, excessive, missing and unsupported image arguments", async () => {

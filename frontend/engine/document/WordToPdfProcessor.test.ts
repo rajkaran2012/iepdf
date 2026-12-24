@@ -181,4 +181,21 @@ describe("WordToPdfProcessor DOCX conversion pipeline", () => {
       .rejects.toThrow(/did not produce a valid PDF/);
     vi.unstubAllGlobals();
   });
+
+  it("discards the result when cancellation occurs during WASM conversion", async () => {
+    let resolveConversion!: (bytes: Uint8Array) => void;
+    convertMock.mockImplementationOnce(() => new Promise<Uint8Array>((resolve) => {
+      resolveConversion = resolve;
+    }));
+    const controller = new AbortController();
+    const conversion = new WordToPdfProcessor().convert(createDocxFile(), {
+      signal: controller.signal,
+    });
+
+    await vi.waitFor(() => expect(convertMock).toHaveBeenCalledOnce());
+    controller.abort();
+    resolveConversion(new TextEncoder().encode("%PDF-1.7\\nfixture"));
+
+    await expect(conversion).rejects.toMatchObject({ name: "AbortError" });
+  });
 });

@@ -342,7 +342,7 @@ export class PdfToWordProcessor {
                   viewport.height - (line.top + line.height) / scale,
                 ],
                 fontName: "OCR",
-} ]));
+}]);
           } else {
             warnings.push(`Page ${pageNumber} did not contain recognizable text.`);
           }

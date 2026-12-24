@@ -52,6 +52,30 @@ export function groupTextIntoLines(items: TextItem[]) {
     .map(([, line]) => line.sort((a, b) => (a.transform?.[4] ?? 0) - (b.transform?.[4] ?? 0)));
 }
 
+export function splitLineAtColumnGaps(line: TextItem[], pageWidth: number) {
+  const ordered = [...line].sort((a, b) => (a.transform?.[4] ?? 0) - (b.transform?.[4] ?? 0));
+  if (ordered.length < 2 || !Number.isFinite(pageWidth) || pageWidth <= 0) return [ordered];
+
+  const minimumGutter = Math.max(36, pageWidth * 0.08);
+  const columns: TextItem[][] = [];
+  let current: TextItem[] = [];
+  for (let index = 0; index < ordered.length; index += 1) {
+    const item = ordered[index];
+    if (index > 0) {
+      const previous = ordered[index - 1];
+      const previousEnd = (previous.transform?.[4] ?? 0) + (previous.width ?? 0);
+      const currentStart = item.transform?.[4] ?? previousEnd;
+      if (currentStart - previousEnd >= minimumGutter && current.length > 0) {
+        columns.push(current);
+        current = [];
+      }
+    }
+    current.push(item);
+  }
+  if (current.length) columns.push(current);
+  return columns;
+}
+
 export function shouldUseOcrForPage(items: TextItem[], hasImageContent: boolean) {
   const textLength = items.reduce((total, item) => total + (item.str?.trim().length ?? 0), 0);
   // A page with a large scanned image and only a few selectable characters is

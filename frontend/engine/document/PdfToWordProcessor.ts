@@ -304,6 +304,9 @@ export class PdfToWordProcessor {
         const hasImageContent = operatorList.fnArray.some((operator) => imageOperators.has(operator));
         const useOcr = shouldUseOcrForPage(items, hasImageContent);
 
+        // Preserve column-first reading order when the page has two-column evidence.
+        const columnLayout = detectTwoColumnLayout(lines, viewport.width);
+
         // OCR is supplementary for mixed pages and primary for scanned pages.
         // Keep word-level bounding boxes, convert their rendered-canvas coordinates
         // back to PDF points, and merge them with selectable text before creating
@@ -333,7 +336,7 @@ export class PdfToWordProcessor {
                 const comparable = line.text.replace(/\\s+/g, "").toLocaleLowerCase();
                 return comparable.length > 0 && !existingLines.has(comparable);
               })
-.map((line) => [{
+              .map((line) => [{
                 str: line.text,
                 width: line.width / scale,
                 transform: [
@@ -342,7 +345,7 @@ export class PdfToWordProcessor {
                   viewport.height - (line.top + line.height) / scale,
                 ],
                 fontName: "OCR",
-}]);
+              }]);
           } else {
             warnings.push(`Page ${pageNumber} did not contain recognizable text.`);
           }

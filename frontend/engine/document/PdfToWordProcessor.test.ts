@@ -259,6 +259,50 @@ describe("selectable PDF text conversion", () => {
   });
 });
 
+describe("two-column PDF-to-Word conversion", () => {
+  it("writes two-column section properties and preserves left-column then right-column reading order", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({
+        items: [
+          { str: "Right one", transform: [1, 0, 0, 12, 340, 740], fontName: "Arial", width: 60 },
+          { str: "Left one", transform: [1, 0, 0, 12, 40, 740], fontName: "Arial", width: 60 },
+          { str: "Right two", transform: [1, 0, 0, 12, 340, 710], fontName: "Arial", width: 60 },
+          { str: "Left two", transform: [1, 0, 0, 12, 40, 710], fontName: "Arial", width: 60 },
+          { str: "Right three", transform: [1, 0, 0, 12, 340, 680], fontName: "Arial", width: 60 },
+          { str: "Left three", transform: [1, 0, 0, 12, 40, 680], fontName: "Arial", width: 60 },
+        ],
+      })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+
+    const result = await new PdfToWordProcessor().convert(
+      new File(["%PDF-1.7 fixture"], "two-column.pdf"),
+      { enableOcr: false },
+    );
+    const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
+    const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+    expect(xml).toMatch(/<w:cols[^>]*w:num="2"/);
+    const orderedText = [
+      "Left one", "Left two", "Left three",
+      "Right one", "Right two", "Right three",
+    ];
+    const positions = orderedText.map((value) => xml.indexOf(value));
+    expect(positions.every((position) => position >= 0)).toBe(true);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    expect(result.pages).toBe(1);
+    expect(result.ocrPages).toEqual([]);
+    expect(pdf.destroy).toHaveBeenCalledOnce();
+  });
+});
+
 describe("scanned PDF OCR conversion", () => {
   it("recognizes a page with no selectable text and includes OCR text in the DOCX", async () => {
     const page = {

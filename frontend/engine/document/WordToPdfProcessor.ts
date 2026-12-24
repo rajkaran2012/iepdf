@@ -121,19 +121,24 @@ export function validateDocxArchive(bytes: Uint8Array) {
       throw new Error("The DOCX package contains inconsistent ZIP entry headers.");
     }
     if ((flags & 0x0008) !== 0) {
+      const matchesDescriptor = (descriptorStart: number) =>
+        descriptorStart + 12 <= centralOffset &&
+        view.getUint32(descriptorStart, true) === expectedCrc &&
+        view.getUint32(descriptorStart + 4, true) === compressed &&
+        view.getUint32(descriptorStart + 8, true) === uncompressed;
       const hasDescriptorSignature =
         localDataEnd + 4 <= centralOffset && view.getUint32(localDataEnd, true) === 0x08074b50;
-      const descriptorStart = localDataEnd + (hasDescriptorSignature ? 4 : 0);
-      const descriptorEnd = descriptorStart + 12;
-      if (
-        descriptorEnd > centralOffset ||
-        view.getUint32(descriptorStart, true) !== expectedCrc ||
-        view.getUint32(descriptorStart + 4, true) !== compressed ||
-        view.getUint32(descriptorStart + 8, true) !== uncompressed
-      ) {
+      // When the CRC itself equals the optional signature, both layouts are
+      // syntactically possible. Prefer whichever layout matches all central values.
+      const signedDescriptorStart = localDataEnd + 4;
+      const unsignedDescriptorMatches = matchesDescriptor(localDataEnd);
+      const signedDescriptorMatches = hasDescriptorSignature && matchesDescriptor(signedDescriptorStart);
+      if (!unsignedDescriptorMatches && !signedDescriptorMatches) {
         throw new Error("The DOCX package contains an invalid ZIP data descriptor.");
       }
-      localEntryEnd = descriptorEnd;
+      localEntryEnd = signedDescriptorMatches && !unsignedDescriptorMatches
+        ? signedDescriptorStart + 12
+        : localDataEnd + 12;
     }
     localEntryRanges.push({ start: localHeaderOffset, end: localEntryEnd });
     localEntryRanges.sort((a, b) => a.start - b.start);

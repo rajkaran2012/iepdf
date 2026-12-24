@@ -1,4 +1,5 @@
-import { Document, HeadingLevel, Packer, Paragraph, TextRun } from "docx";
+import { Document, HeadingLevel, ImageRun, Packer, Paragraph, TextRun } from "docx";
+import { encodePdfImageAsPng, extractPageImageResources } from "./PdfImageExtraction";
 import { groupOcrWordsIntoLines, type OcrWordBox } from "./PdfOcrLayout";
 
 export type PdfToWordProgress = {
@@ -281,6 +282,8 @@ export class PdfToWordProcessor {
     const ocrPages: number[] = [];
     const warnings: string[] = [];
     let ocrWorker: OcrWorker | null = null;
+    let embeddedImageBytes = 0;
+    const maxEmbeddedImageBytes = 24 * 1024 * 1024;
 
     try {
       for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
@@ -301,11 +304,28 @@ export class PdfToWordProcessor {
         const operatorList = typeof page.getOperatorList === "function"
           ? await page.getOperatorList()
           : { fnArray: [] as number[] };
-        const imageOperators = new Set([
-          pdfjs.OPS.paintImageXObject,
-          pdfjs.OPS.paintInlineImageXObject,
-        ].filter((operator): operator is number => typeof operator === "number"));
+        const imageOperatorValues = {
+          paintImageXObject: pdfjs.OPS.paintImageXObject,
+          paintJpegXObject: pdfjs.OPS.paintJpegXObject,
+          paintInlineImageXObject: pdfjs.OPS.paintInlineImageXObject,
+          paintInlineImageXObjectGroup: pdfjs.OPS.paintInlineImageXObjectGroup,
+          paintImageXObjectRepeat: pdfjs.OPS.paintImageXObjectRepeat,
+        };
+        const imageOperators = new Set(
+          Object.values(imageOperatorValues).filter(
+            (operator): operator is number => typeof operator === "number",
+          ),
+        );
         const hasImageContent = operatorList.fnArray.some((operator) => imageOperators.has(operator));
+        const imageCaches = page as unknown as {
+          objs: { get(id: string, callback?: (value: unknown) => void, errorCallback?: (error: unknown) => void): unknown };
+          commonObjs: { get(id: string, callback?: (value: unknown) => void, errorCallback?: (error: unknown) => void): unknown };
+        };
+        const imageResources = await extractPageImageResources(
+          operatorList,
+          { objs: imageCaches.objs, commonObjs: imageCaches.commonObjs },
+          imageOperatorValues,
+        );
         const useOcr = shouldUseOcrForPage(items, hasImageContent);
 
         // Preserve column-first reading order when the page has two-column evidence.
@@ -379,6 +399,44 @@ export class PdfToWordProcessor {
           if (paragraph) pageChildren.push(paragraph);
         });
 
+        for (const resource of imageResources) {
+          // Optimized atlases and repeated-image groups need crop/placement reconstruction.
+          // Do not embed an entire atlas as though it were one visible page image.
+          if (resource.source === "inline-group" || resource.source === "repeat") {
+            warnings.push(`Page ${pageNumber} contains grouped or repeated images whose exact placement could not yet be reconstructed.`);
+            continue;
+          }
+          try {
+            const encoded = await encodePdfImageAsPng(resource.data);
+            if (!encoded) {
+              warnings.push(`Page ${pageNumber} contains an image that could not be decoded and was skipped.`);
+              continue;
+            }
+            if (embeddedImageBytes + encoded.data.byteLength > maxEmbeddedImageBytes) {
+              warnings.push("Some PDF images were omitted because the 24 MiB embedded-image budget was reached.");
+              break;
+            }
+            const maxWidth = 624;
+            const maxHeight = 864;
+            const scale = Math.min(1, maxWidth / encoded.width, maxHeight / encoded.height);
+            pageChildren.push(new Paragraph({
+              spacing: { before: 120, after: 120 },
+              children: [new ImageRun({
+                data: encoded.data,
+                type: "png",
+                transformation: {
+                  width: Math.max(1, Math.round(encoded.width * scale)),
+                  height: Math.max(1, Math.round(encoded.height * scale)),
+                },
+                altText: { name: "Extracted PDF image" },
+              })],
+            }));
+            embeddedImageBytes += encoded.data.byteLength;
+          } catch {
+            warnings.push(`Page ${pageNumber} contains an image that could not be embedded and was skipped.`);
+          }
+        }
+
         if (pageChildren.length > 0) {
           sections.push({
             properties: {
@@ -415,7 +473,7 @@ export class PdfToWordProcessor {
         ocrPages,
         warnings: [
           ...warnings,
-          "This conversion reconstructs editable text, basic headings and detected two-column text flow. Complex tables, embedded images, headers, footers and exact page positioning may need manual correction.",
+          "This conversion reconstructs editable text, basic headings, detected two-column text flow and supported embedded images. Images are currently placed after page text; grouped images, complex tables, headers, footers and exact page positioning may need manual correction.",
         ],
       };
     } finally {

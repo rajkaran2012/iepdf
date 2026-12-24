@@ -1,3 +1,4 @@
+import asyncio
 import io
 import tempfile
 import unittest
@@ -65,6 +66,34 @@ class WordToPdfEndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertIn("temporarily unavailable", response.json()["detail"])
         self.assertEqual(list(Path(self.workspace.name).iterdir()), [])
+
+    def test_conversion_timeout_kills_process_group_and_returns_504(self):
+        class HangingProcess:
+            pid = 424242
+            returncode = -9
+
+            def __init__(self):
+                self.wait_calls = 0
+
+            async def wait(self):
+                self.wait_calls += 1
+                if self.wait_calls == 1:
+                    await asyncio.sleep(1)
+
+        process = HangingProcess()
+        with patch.object(word_to_pdf, "CONVERSION_TIMEOUT_SECONDS", 0.001):
+            with patch.object(word_to_pdf.asyncio, "create_subprocess_exec", new=AsyncMock(return_value=process)):
+                with patch.object(word_to_pdf.os, "killpg") as killpg:
+                    with self.assertRaises(word_to_pdf.HTTPException) as raised:
+                        asyncio.run(
+                            word_to_pdf._run_bounded_conversion(
+                                ["converter"], cwd=self.workspace.name, env={}
+                            )
+                        )
+
+        self.assertEqual(raised.exception.status_code, 504)
+        killpg.assert_called_once_with(process.pid, word_to_pdf.signal.SIGKILL)
+        self.assertEqual(process.wait_calls, 2)
 
     def test_pdf_output_validator_accepts_readable_pdf(self):
         output_path = Path(self.workspace.name) / "output.pdf"

@@ -26,7 +26,14 @@ function findSignature(bytes: Uint8Array, signature: number): number {
 }
 
 function createDocxWithDataDescriptor(options: { signature?: boolean; crc?: number } = {}) {
-  const original = zipSync(validParts);
+  const collisionPayload = new Uint8Array([
+    ...new TextEncoder().encode("<Types/>"),
+    0x6b, 0x16, 0x6d, 0xe9,
+  ]);
+  const parts = options.crc === 0x08074b50
+    ? { ...validParts, "[Content_Types].xml": collisionPayload }
+    : validParts;
+  const original = zipSync(parts);
   const originalView = new DataView(original.buffer, original.byteOffset, original.byteLength);
   const endRecord = findSignature(original, 0x06054b50);
   const centralOffset = originalView.getUint32(endRecord + 16, true);
@@ -66,7 +73,7 @@ function createDocxWithDataDescriptor(options: { signature?: boolean; crc?: numb
     const entryCommentLength = view.getUint16(central + 32, true);
     if (index === 0) {
       view.setUint16(central + 8, view.getUint16(central + 8, true) | 0x0008, true);
-      if (options.crc !== undefined) view.setUint32(central + 16, options.crc, true);
+      if (options.crc === 0x08074b50) view.setUint32(central + 16, options.crc, true);
     } else {
       view.setUint32(central + 42, view.getUint32(central + 42, true) + descriptor.length, true);
     }

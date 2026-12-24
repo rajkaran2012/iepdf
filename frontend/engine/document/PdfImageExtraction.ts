@@ -216,3 +216,66 @@ export async function extractPageImageResources(
 
   return resources;
 }
+
+/**
+ * Converts PDF.js 5.7 image payloads to packed RGBA pixels.
+ * ImageKind values are GRAYSCALE_1BPP=1, RGB_24BPP=2 and RGBA_32BPP=3.
+ * Returns null for unsupported, incomplete, or excessively large payloads.
+ */
+export function decodePdfImageData(image: unknown): Uint8Array | null {
+  if (!image || typeof image !== "object") return null;
+  const value = image as {
+    width?: unknown;
+    height?: unknown;
+    kind?: unknown;
+    data?: unknown;
+  };
+  if (!validDimensions(value.width, value.height)) return null;
+  const width = value.width;
+  const height = value.height as number;
+  const pixels = width * height;
+  if (pixels > 16 * 1024 * 1024) return null;
+  if (!(value.data instanceof Uint8Array) && !(value.data instanceof Uint8ClampedArray)) {
+    return null;
+  }
+  const source = value.data;
+  const rgba = new Uint8Array(pixels * 4);
+
+  if (value.kind === 1) {
+    const rowBytes = Math.ceil(width / 8);
+    if (source.byteLength < rowBytes * height) return null;
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const bit = (source[y * rowBytes + (x >> 3)] >> (7 - (x & 7))) & 1;
+        const shade = bit ? 255 : 0;
+        const offset = (y * width + x) * 4;
+        rgba[offset] = shade;
+        rgba[offset + 1] = shade;
+        rgba[offset + 2] = shade;
+        rgba[offset + 3] = 255;
+      }
+    }
+    return rgba;
+  }
+
+  if (value.kind === 2) {
+    if (source.byteLength < pixels * 3) return null;
+    for (let pixel = 0; pixel < pixels; pixel += 1) {
+      const sourceOffset = pixel * 3;
+      const targetOffset = pixel * 4;
+      rgba[targetOffset] = source[sourceOffset];
+      rgba[targetOffset + 1] = source[sourceOffset + 1];
+      rgba[targetOffset + 2] = source[sourceOffset + 2];
+      rgba[targetOffset + 3] = 255;
+    }
+    return rgba;
+  }
+
+  if (value.kind === 3) {
+    if (source.byteLength < pixels * 4) return null;
+    rgba.set(source.subarray(0, pixels * 4));
+    return rgba;
+  }
+
+  return null;
+}

@@ -9,8 +9,14 @@ vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
 
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { createWorker } from "tesseract.js";
+import { encodePdfImageAsPng, extractPageImageResources } from "./PdfImageExtraction";
 
 vi.mock("tesseract.js", () => ({ createWorker: vi.fn() }));
+vi.mock("./PdfImageExtraction", () => ({
+  encodePdfImageAsPng: vi.fn(),
+  extractPageImageResources: vi.fn(async () => []),
+}));
+
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
 import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
@@ -545,5 +551,42 @@ describe("PDF and OCR cleanup failure handling", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+
+describe("PDF image memory budget", () => {
+  it("rejects an image above the cumulative pixel budget before PNG encoding", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({
+        items: [{ str: "Readable text", transform: [1, 0, 0, 12, 40, 740], fontName: "Arial", width: 80 }],
+      })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [1], argsArray: [[]] })),
+      objs: { get: vi.fn() },
+      commonObjs: { get: vi.fn() },
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+    vi.mocked(extractPageImageResources).mockResolvedValueOnce([{
+      id: "oversized",
+      width: 3000,
+      height: 3000,
+      data: { width: 3000, height: 3000 },
+      source: "page",
+    }]);
+
+    const result = await new PdfToWordProcessor().convert(
+      new File(["%PDF-1.7 fixture"], "large-image.pdf"),
+      { enableOcr: false },
+    );
+
+    expect(encodePdfImageAsPng).not.toHaveBeenCalled();
+    expect(result.warnings.some((warning) => /decoded-image memory budget/.test(warning))).toBe(true);
+    expect(pdf.destroy).toHaveBeenCalledOnce();
   });
 });

@@ -13,7 +13,7 @@ import { createWorker } from "tesseract.js";
 vi.mock("tesseract.js", () => ({ createWorker: vi.fn() }));
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
-import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps } from "./PdfToWordProcessor";
+import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -75,6 +75,53 @@ describe("PDF column gap detection", () => {
       ...one,
       { str: "Next", transform: [1, 0, 0, 12, 80, 700], width: 30 },
     ], Number.NaN)).toHaveLength(1);
+  });
+});
+
+
+describe("PDF page-level column layout detection", () => {
+  const makeLine = (label: string, x: number, y: number) => [
+    { str: label, transform: [1, 0, 0, 12, x, y], width: 60 },
+  ];
+
+  it("detects two columns when several lines form a stable wide gutter", () => {
+    const layout = detectTwoColumnLayout([
+      makeLine("Left one", 40, 740),
+      makeLine("Right one", 340, 740),
+      makeLine("Left two", 40, 710),
+      makeLine("Right two", 340, 710),
+      makeLine("Left three", 40, 680),
+      makeLine("Right three", 340, 680),
+    ], 612);
+
+    expect(layout?.columnCount).toBe(2);
+    expect(layout?.splitX).toBe(190);
+  });
+
+  it("rejects ordinary paragraph indents and insufficient line evidence", () => {
+    expect(detectTwoColumnLayout([
+      makeLine("First", 40, 740),
+      makeLine("Indented", 70, 710),
+      makeLine("Third", 40, 680),
+      makeLine("Fourth", 70, 650),
+    ], 612)).toBeNull();
+
+    expect(detectTwoColumnLayout([
+      makeLine("Left", 40, 740),
+      makeLine("Right", 340, 740),
+      makeLine("Left two", 40, 710),
+    ], 612)).toBeNull();
+  });
+
+  it("rejects invalid page widths", () => {
+    const lines = [
+      makeLine("Left one", 40, 740),
+      makeLine("Right one", 340, 740),
+      makeLine("Left two", 40, 710),
+      makeLine("Right two", 340, 710),
+    ];
+    expect(detectTwoColumnLayout(lines, 0)).toBeNull();
+    expect(detectTwoColumnLayout(lines, Number.NaN)).toBeNull();
   });
 });
 

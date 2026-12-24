@@ -1,6 +1,9 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
+from database import engine
 from utils import ensure_directories
 from security.origin_verification import OriginVerificationMiddleware
 
@@ -58,6 +61,24 @@ app.include_router(jpg_to_pdf_router)
 app.include_router(compress_router)
 app.include_router(accounts_router)
 app.include_router(word_to_pdf_router)
+
+# ==========================================
+# HEALTH CHECKS
+# ==========================================
+
+@app.get("/health/database")
+def database_health():
+    """Verify database connectivity with a read-only query."""
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1")).scalar_one()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=503,
+            detail="Database is temporarily unavailable.",
+        ) from None
+
+    return {"status": "healthy", "database": "connected"}
 
 # ==========================================
 # ROOT

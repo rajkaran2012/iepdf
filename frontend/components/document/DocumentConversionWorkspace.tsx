@@ -41,6 +41,21 @@ const TITLES = {
   },
 } as const;
 
+export function getUniqueArchiveFileName(outputName: string, usedNames: Set<string>): string {
+  const originalName = outputName.replace(/[\\/]/g, "_").trim() || "converted-file";
+  const extensionIndex = originalName.lastIndexOf(".");
+  const baseName = extensionIndex > 0 ? originalName.slice(0, extensionIndex) : originalName;
+  const extension = extensionIndex > 0 ? originalName.slice(extensionIndex) : "";
+  let archiveName = originalName;
+  let duplicateIndex = 2;
+  while (usedNames.has(archiveName.toLowerCase())) {
+    archiveName = `${baseName} (${duplicateIndex})${extension}`;
+    duplicateIndex += 1;
+  }
+  usedNames.add(archiveName.toLowerCase());
+  return archiveName;
+}
+
 function downloadFile(file: File) {
   const url = URL.createObjectURL(file);
   const link = document.createElement("a");
@@ -178,17 +193,7 @@ export default function DocumentConversionWorkspace({ mode }: { mode: Mode }) {
     const entries: Record<string, Uint8Array> = {};
     const usedNames = new Set<string>();
     for (const item of completed) {
-      const originalName = item.output!.name.replace(/[\\/]/g, "_").trim() || "converted-file";
-      const extensionIndex = originalName.lastIndexOf(".");
-      const baseName = extensionIndex > 0 ? originalName.slice(0, extensionIndex) : originalName;
-      const extension = extensionIndex > 0 ? originalName.slice(extensionIndex) : "";
-      let archiveName = originalName;
-      let duplicateIndex = 2;
-      while (usedNames.has(archiveName.toLowerCase())) {
-        archiveName = `${baseName} (${duplicateIndex})${extension}`;
-        duplicateIndex += 1;
-      }
-      usedNames.add(archiveName.toLowerCase());
+      const archiveName = getUniqueArchiveFileName(item.output!.name, usedNames);
       entries[archiveName] = new Uint8Array(await item.output!.arrayBuffer());
     }
     const archive = zipSync(entries, { level: 6 });

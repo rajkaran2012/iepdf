@@ -74,7 +74,8 @@ export async function extractPageImageResources(
 ): Promise<PdfImageResource[]> {
   const resources: PdfImageResource[] = [];
   const seen = new Set<string>();
-  const count = Math.min(operatorList.fnArray.length, operatorList.argsArray.length);
+  const argsArray = Array.isArray(operatorList.argsArray) ? operatorList.argsArray : [];
+  const count = Math.min(operatorList.fnArray.length, argsArray.length);
 
   for (let index = 0; index < count; index += 1) {
     const operator = operatorList.fnArray[index];

@@ -415,7 +415,7 @@ describe("mixed scanned page OCR extraction", () => {
     };
     vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
     const worker = {
-      recognize: vi.fn(async () => ({ data: { text: "Invoice Number 1042\\nPayment Received", words: [{ text: "Invoice", bbox: { x0: 64, y0: 80, x1: 120, y1: 98 }, confidence: 96 }, { text: "Number", bbox: { x0: 128, y0: 80, x1: 184, y1: 98 }, confidence: 96 }, { text: "1042", bbox: { x0: 192, y0: 80, x1: 228, y1: 98 }, confidence: 96 }, { text: "Payment", bbox: { x0: 64, y0: 130, x1: 128, y1: 148 }, confidence: 96 }, { text: "Received", bbox: { x0: 136, y0: 130, x1: 204, y1: 148 }, confidence: 96 }] } }))
+      recognize: vi.fn(async () => ({ data: { text: "Invoice Number 1042\\nPayment Received", words: [{ text: "Invoice", bbox: { x0: 64, y0: 80, x1: 120, y1: 98 }, confidence: 96 }, { text: "Number", bbox: { x0: 128, y0: 80, x1: 184, y1: 98 }, confidence: 96 }, { text: "1042", bbox: { x0: 192, y0: 80, x1: 228, y1: 98 }, confidence: 96 }, { text: "Payment", bbox: { x0: 64, y0: 130, x1: 128, y1: 148 }, confidence: 96 }, { text: "Received", bbox: { x0: 136, y0: 130, x1: 204, y1: 148 }, confidence: 96 }] } })),
       terminate: vi.fn(async () => undefined),
     };
     vi.mocked(createWorker).mockResolvedValueOnce(worker as never);

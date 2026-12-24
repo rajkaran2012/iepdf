@@ -77,7 +77,7 @@ export async function extractPageImageResources(
       resources.push({
         id: `inline:${index}`,
         width: image.width,
-        height: image.height,
+        height: image.height as number,
         data: image,
         source: "inline",
       });
@@ -105,7 +105,7 @@ export async function extractPageImageResources(
     resources.push({
       id,
       width,
-      height,
+      height: height as number,
       data,
       source: shared ? "shared" : "page",
     });

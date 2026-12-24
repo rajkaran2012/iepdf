@@ -318,7 +318,7 @@ describe("scanned PDF OCR conversion", () => {
     };
     vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
     const worker = {
-      recognize: vi.fn(async () => ({ data: { text: "Scanned invoice text" } })),
+      recognize: vi.fn(async () => ({ data: { text: "Scanned invoice text", words: [{ text: "Scanned", bbox: { x0: 48, y0: 80, x1: 105, y1: 98 }, confidence: 96 }, { text: "invoice", bbox: { x0: 112, y0: 80, x1: 174, y1: 98 }, confidence: 96 }, { text: "text", bbox: { x0: 181, y0: 80, x1: 218, y1: 98 }, confidence: 96 }] } })),
       terminate: vi.fn(async () => undefined),
     };
     vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
@@ -362,7 +362,7 @@ describe("Hindi scanned PDF OCR conversion", () => {
     };
     vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
     const worker = {
-      recognize: vi.fn(async () => ({ data: { text: "नमस्ते भारत" } })),
+      recognize: vi.fn(async () => ({ data: { text: "नमस्ते भारत", words: [{ text: "नमस्ते", bbox: { x0: 48, y0: 80, x1: 112, y1: 102 }, confidence: 94 }, { text: "भारत", bbox: { x0: 120, y0: 80, x1: 166, y1: 102 }, confidence: 94 }] } })),
       terminate: vi.fn(async () => undefined),
     };
     vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
@@ -415,7 +415,7 @@ describe("mixed scanned page OCR extraction", () => {
     };
     vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
     const worker = {
-      recognize: vi.fn(async () => ({ data: { text: "Invoice Number 1042\nPayment Received" } })),
+      recognize: vi.fn(async () => ({ data: { text: "Invoice Number 1042\\nPayment Received", words: [{ text: "Invoice", bbox: { x0: 64, y0: 80, x1: 120, y1: 98 }, confidence: 96 }, { text: "Number", bbox: { x0: 128, y0: 80, x1: 184, y1: 98 }, confidence: 96 }, { text: "1042", bbox: { x0: 192, y0: 80, x1: 228, y1: 98 }, confidence: 96 }, { text: "Payment", bbox: { x0: 64, y0: 130, x1: 128, y1: 148 }, confidence: 96 }, { text: "Received", bbox: { x0: 136, y0: 130, x1: 204, y1: 148 }, confidence: 96 }] } }))
       terminate: vi.fn(async () => undefined),
     };
     vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
@@ -470,7 +470,7 @@ describe("mixed scanned page OCR detection", () => {
     };
     vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
     const worker = {
-      recognize: vi.fn(async () => ({ data: { text: "Scanned JPEG content" } })),
+      recognize: vi.fn(async () => ({ data: { text: "Scanned JPEG content", words: [{ text: "Scanned", bbox: { x0: 48, y0: 80, x1: 105, y1: 98 }, confidence: 96 }, { text: "JPEG", bbox: { x0: 112, y0: 80, x1: 154, y1: 98 }, confidence: 96 }, { text: "content", bbox: { x0: 161, y0: 80, x1: 216, y1: 98 }, confidence: 96 }] } })),
       terminate: vi.fn(async () => undefined),
     };
     vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
@@ -524,7 +524,7 @@ describe("PDF and OCR cleanup failure handling", () => {
     };
     vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
     const worker = {
-      recognize: vi.fn(async () => ({ data: { text: "Scanned text" } })),
+      recognize: vi.fn(async () => ({ data: { text: "Scanned text", words: [{ text: "Scanned", bbox: { x0: 48, y0: 80, x1: 105, y1: 98 }, confidence: 96 }, { text: "text", bbox: { x0: 112, y0: 80, x1: 149, y1: 98 }, confidence: 96 }] } })),
       terminate: vi.fn(async () => { throw new Error("worker termination failed"); }),
     };
     vi.mocked(createWorker).mockResolvedValueOnce(worker as never);

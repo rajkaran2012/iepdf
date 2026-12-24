@@ -1,4 +1,5 @@
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from "docx";
+import { groupOcrWordsIntoLines, type OcrWordBox } from "./PdfOcrLayout";
 
 export type PdfToWordProgress = {
   phase: "reading" | "ocr" | "generating";
@@ -29,7 +30,7 @@ type TextItem = {
 };
 
 type OcrWorker = {
-  recognize(image: HTMLCanvasElement): Promise<{ data: { text: string } }>;
+  recognize(image: HTMLCanvasElement): Promise<{ data: { text: string; words?: OcrWordBox[] } }>;
   terminate(): Promise<unknown>;
 };
 
@@ -159,8 +160,10 @@ function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number) {
     }));
     return runs;
   });
+  const firstX = line[0]?.transform?.[4] ?? 36;
   return new Paragraph({
     heading,
+    indent: { left: Math.max(0, Math.round(firstX * 20) - 720) },
     spacing: { after: 100 },
     children,
     ...(pageIndex > 0 && lineIndex === 0 ? { pageBreakBefore: true } : {}),
@@ -219,7 +222,8 @@ async function recognizePage(
   if (!context) throw new Error("OCR canvas is unavailable in this browser.");
   await page.render({ canvas, canvasContext: context, viewport }).promise;
   try {
-    return String((await worker.recognize(canvas)).data.text ?? "").trim();
+    const result = await worker.recognize(canvas);
+    return groupOcrWordsIntoLines(result.data.words ?? []);
   } finally {
     canvas.width = 0;
     canvas.height = 0;
@@ -322,13 +326,11 @@ export class PdfToWordProcessor {
             })()
           : lines;
 
-        // Keep selectable text even when a page also needs OCR. OCR supplements
-        // sparse text on mixed pages; it must never replace text already extracted.
-        orderedLines.forEach((line, index) => {
-          const paragraph = makeParagraph(line, 0, index);
-          if (paragraph) pageChildren.push(paragraph);
-        });
-
+        // OCR is supplementary for mixed pages and primary for scanned pages.
+        // Keep word-level bounding boxes, convert their rendered-canvas coordinates
+        // back to PDF points, and merge them with selectable text before creating
+        // paragraphs so OCR content follows its approximate original page position.
+        let ocrLines: TextItem[] = [];
         if (useOcr && options.enableOcr !== false) {
           options.onProgress?.({
             phase: "ocr",
@@ -340,27 +342,58 @@ export class PdfToWordProcessor {
             ocrWorker = await createLocalOcrWorker(options.ocrLanguage ?? "eng");
           }
           const recognized = await recognizePage(page, ocrWorker);
-          if (recognized) {
+          if (recognized.length > 0) {
             ocrPages.push(pageNumber);
-            const existingText = new Set(
+            const scale = 1.6;
+            const existingLines = new Set(
               lines.map((line) =>
-                line.map((item) => item.str ?? "").join("").replace(/\s+/g, "").toLocaleLowerCase(),
+                line.map((item) => item.str ?? "").join("").replace(/\\s+/g, "").toLocaleLowerCase(),
               ),
             );
-            recognized.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).forEach((line) => {
-              const comparable = line.replace(/\s+/g, "").toLocaleLowerCase();
-              if (!comparable || existingText.has(comparable)) return;
-              existingText.add(comparable);
-              pageChildren.push(new Paragraph({
-                children: [new TextRun({ text: line })],
+            ocrLines = recognized
+              .filter((line) => {
+                const comparable = line.text.replace(/\\s+/g, "").toLocaleLowerCase();
+                return comparable.length > 0 && !existingLines.has(comparable);
+              })
+              .map((line) => ({
+                str: line.text,
+                width: line.width / scale,
+                transform: [
+                  1, 0, 0, line.height / scale,
+                  line.left / scale,
+                  viewport.height - (line.top + line.height) / scale,
+                ],
+                fontName: "OCR",
               }));
-            });
           } else {
             warnings.push(`Page ${pageNumber} did not contain recognizable text.`);
           }
         } else if (useOcr) {
           warnings.push(`Page ${pageNumber} contains scanned content; OCR was disabled, so some text may be missing.`);
         }
+
+        const pageLines = [...lines, ...ocrLines];
+        const orderedLines = columnLayout
+          ? (() => {
+              const leftColumn: TextItem[][] = [];
+              const rightColumn: TextItem[][] = [];
+              for (const line of pageLines) {
+                for (const fragmentLine of splitLineAtColumnGaps(line, viewport.width)) {
+                  const startX = fragmentLine[0]?.transform?.[4] ?? 0;
+                  (startX < columnLayout.splitX ? leftColumn : rightColumn).push(fragmentLine);
+                }
+              }
+              return [...leftColumn, ...rightColumn];
+            })()
+          : pageLines.sort((a, b) =>
+              (b[0]?.transform?.[5] ?? 0) - (a[0]?.transform?.[5] ?? 0),
+            );
+
+        orderedLines.forEach((line, index) => {
+          const paragraph = makeParagraph(line, 0, index);
+          if (paragraph) pageChildren.push(paragraph);
+        });
+
         if (pageChildren.length > 0) {
           sections.push({
             properties: {

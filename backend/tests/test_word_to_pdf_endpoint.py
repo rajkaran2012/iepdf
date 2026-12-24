@@ -95,6 +95,36 @@ class WordToPdfEndpointTests(unittest.TestCase):
         killpg.assert_called_once_with(process.pid, word_to_pdf.signal.SIGKILL)
         self.assertEqual(process.wait_calls, 2)
 
+    def test_successful_conversion_returns_pdf_and_cleans_workspace(self):
+        valid_doc = word_to_pdf.DOC_OLE_SIGNATURE + b"test-data"
+        expected_pdf = self.make_pdf()
+
+        async def create_conversion_output(command, *, cwd, env):
+            output_dir = Path(command[command.index("--outdir") + 1])
+            output_dir.mkdir(parents=True, exist_ok=True)
+            (output_dir / "sample.pdf").write_bytes(expected_pdf)
+            return 0
+
+        tool_paths = {
+            "soffice": "/usr/bin/soffice",
+            "bwrap": "/usr/bin/bwrap",
+            "prlimit": "/usr/bin/prlimit",
+        }
+        with patch.object(word_to_pdf, "enforce_tool_access_for_visitor", new=AsyncMock()):
+            with patch.object(word_to_pdf, "effective_visitor_tool_limit", return_value=SimpleNamespace(max_file_size_bytes=1024)):
+                with patch.object(word_to_pdf.shutil, "which", side_effect=tool_paths.get):
+                    with patch.object(word_to_pdf, "_run_bounded_conversion", new=AsyncMock(side_effect=create_conversion_output)):
+                        response = self.client.post(
+                            "/word-to-pdf",
+                            files={"file": ("sample.doc", io.BytesIO(valid_doc), "application/msword")},
+                        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["content-type"], "application/pdf")
+        self.assertIn('filename="sample.pdf"', response.headers["content-disposition"])
+        self.assertEqual(response.content, expected_pdf)
+        self.assertEqual(list(Path(self.workspace.name).iterdir()), [])
+
     def test_pdf_output_validator_accepts_readable_pdf(self):
         output_path = Path(self.workspace.name) / "output.pdf"
         output_path.write_bytes(self.make_pdf())

@@ -13,7 +13,7 @@ import { createWorker } from "tesseract.js";
 vi.mock("tesseract.js", () => ({ createWorker: vi.fn() }));
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
-import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage } from "./PdfToWordProcessor";
+import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -40,6 +40,43 @@ describe("groupTextIntoLines", () => {
   });
 });
 
+
+
+describe("PDF column gap detection", () => {
+  it("splits text fragments into columns when the horizontal gutter is wide", () => {
+    const line = [
+      { str: "Right", transform: [1, 0, 0, 12, 360, 700], width: 40 },
+      { str: "Left", transform: [1, 0, 0, 12, 40, 700], width: 35 },
+      { str: "column", transform: [1, 0, 0, 12, 80, 700], width: 45 },
+    ];
+
+    const columns = splitLineAtColumnGaps(line, 612);
+    expect(columns).toHaveLength(2);
+    expect(columns.map((column) => column.map((item) => item.str))).toEqual([
+      ["Left", "column"],
+      ["Right"],
+    ]);
+  });
+
+  it("keeps ordinary sentence spacing in a single column", () => {
+    const line = [
+      { str: "Hello", transform: [1, 0, 0, 12, 40, 700], width: 30 },
+      { str: "world", transform: [1, 0, 0, 12, 75, 700], width: 35 },
+    ];
+
+    expect(splitLineAtColumnGaps(line, 612).map((column) => column.map((item) => item.str)))
+      .toEqual([["Hello", "world"]]);
+  });
+
+  it("does not split when page width is invalid or fragments are insufficient", () => {
+    const one = [{ str: "Only", transform: [1, 0, 0, 12, 40, 700], width: 30 }];
+    expect(splitLineAtColumnGaps(one, 612)).toEqual([one]);
+    expect(splitLineAtColumnGaps([
+      ...one,
+      { str: "Next", transform: [1, 0, 0, 12, 80, 700], width: 30 },
+    ], Number.NaN)).toHaveLength(1);
+  });
+});
 
 describe("PDF text spacing reconstruction", () => {
   it("inserts a space when positioned text fragments have a visible gap", () => {

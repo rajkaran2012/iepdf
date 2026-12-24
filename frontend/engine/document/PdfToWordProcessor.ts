@@ -283,7 +283,11 @@ export class PdfToWordProcessor {
     const warnings: string[] = [];
     let ocrWorker: OcrWorker | null = null;
     let embeddedImageBytes = 0;
+    let embeddedImagePixels = 0;
     const maxEmbeddedImageBytes = 24 * 1024 * 1024;
+    // Bound the temporary RGBA allocation to approximately 24 MiB across
+    // the whole document (4 bytes per pixel), before canvas decoding begins.
+    const maxEmbeddedImagePixels = 6 * 1024 * 1024;
 
     try {
       for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
@@ -403,6 +407,15 @@ export class PdfToWordProcessor {
             warnings.push(`Page ${pageNumber} contains grouped or repeated images whose exact placement could not yet be reconstructed.`);
             continue;
           }
+          const imagePixels = resource.width * resource.height;
+          if (
+            !Number.isSafeInteger(imagePixels) ||
+            imagePixels <= 0 ||
+            imagePixels > maxEmbeddedImagePixels - embeddedImagePixels
+          ) {
+            warnings.push("Some PDF images were omitted because the 24 MiB decoded-image memory budget was reached.");
+            continue;
+          }
           try {
             const encoded = await encodePdfImageAsPng(resource.data);
             if (!encoded) {
@@ -429,6 +442,7 @@ export class PdfToWordProcessor {
               })],
             }));
             embeddedImageBytes += encoded.data.byteLength;
+            embeddedImagePixels += imagePixels;
           } catch {
             warnings.push(`Page ${pageNumber} contains an image that could not be embedded and was skipped.`);
           }

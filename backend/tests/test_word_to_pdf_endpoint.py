@@ -36,6 +36,30 @@ class WordToPdfEndpointTests(unittest.TestCase):
         writer.write(output)
         return output.getvalue()
 
+    def _post_with_mocked_converter(self, converter_result, *, filename="sample.doc"):
+        valid_doc = word_to_pdf.DOC_OLE_SIGNATURE + b"test-data"
+        tool_paths = {
+            "soffice": "/usr/bin/soffice",
+            "bwrap": "/usr/bin/bwrap",
+            "prlimit": "/usr/bin/prlimit",
+        }
+
+        async def converter(command, *, cwd, env):
+            output_dir = Path(command[command.index("--outdir") + 1])
+            output_dir.mkdir(parents=True, exist_ok=True)
+            if isinstance(converter_result, bytes):
+                (output_dir / (Path(filename).stem + ".pdf")).write_bytes(converter_result)
+            return converter_result if isinstance(converter_result, int) else 0
+
+        with patch.object(word_to_pdf, "enforce_tool_access_for_visitor", new=AsyncMock()):
+            with patch.object(word_to_pdf, "effective_visitor_tool_limit", return_value=SimpleNamespace(max_file_size_bytes=1024)):
+                with patch.object(word_to_pdf.shutil, "which", side_effect=tool_paths.get):
+                    with patch.object(word_to_pdf, "_run_bounded_conversion", new=AsyncMock(side_effect=converter)):
+                        return self.client.post(
+                            "/word-to-pdf",
+                            files={"file": (filename, io.BytesIO(valid_doc), "application/msword")},
+                        )
+
     def test_rejects_docx_on_legacy_doc_endpoint(self):
         response = self.client.post(
             "/word-to-pdf",
@@ -108,6 +132,12 @@ class WordToPdfEndpointTests(unittest.TestCase):
         killpg.assert_called_once_with(process.pid, word_to_pdf.signal.SIGKILL)
         self.assertEqual(process.wait_calls, 2)
 
+    def test_nonzero_converter_exit_returns_controlled_error_and_cleans_workspace(self):
+        response = self._post_with_mocked_converter(1)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("could not read this DOC", response.json()["detail"])
+        self.assertEqual(list(Path(self.workspace.name).iterdir()), [])
+
     def test_successful_conversion_returns_pdf_and_cleans_workspace(self):
         valid_doc = word_to_pdf.DOC_OLE_SIGNATURE + b"test-data"
         expected_pdf = self.make_pdf()
@@ -164,6 +194,12 @@ class WordToPdfEndpointTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 413)
         self.assertIn("output limit", response.json()["detail"])
+        self.assertEqual(list(Path(self.workspace.name).iterdir()), [])
+
+    def test_rejects_malformed_pdf_output_and_cleans_workspace(self):
+        response = self._post_with_mocked_converter(b"%PDF-not-a-readable-document")
+        self.assertEqual(response.status_code, 500)
+        self.assertIn("unreadable PDF", response.json()["detail"])
         self.assertEqual(list(Path(self.workspace.name).iterdir()), [])
 
     def test_pdf_output_validator_accepts_readable_pdf(self):

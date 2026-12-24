@@ -279,3 +279,46 @@ export function decodePdfImageData(image: unknown): Uint8Array | null {
 
   return null;
 }
+
+
+/**
+ * Encodes a decoded PDF.js image as a real PNG suitable for docx ImageRun.
+ * Raw RGBA bytes must never be passed directly to ImageRun as PNG data.
+ */
+export async function encodePdfImageAsPng(
+  image: unknown,
+): Promise<{ data: Uint8Array; width: number; height: number } | null> {
+  if (typeof document === "undefined") return null;
+  if (!image || typeof image !== "object") return null;
+  const value = image as { width?: unknown; height?: unknown };
+  if (!validDimensions(value.width, value.height)) return null;
+
+  const rgba = decodePdfImageData(image);
+  if (!rgba) return null;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = value.width;
+  canvas.height = value.height as number;
+  try {
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    const pixels = context.createImageData(canvas.width, canvas.height);
+    pixels.data.set(rgba);
+    context.putImageData(pixels, 0, 0);
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((result) => {
+        if (result) resolve(result);
+        else reject(new Error("The browser could not encode this PDF image as PNG."));
+      }, "image/png");
+    });
+    return {
+      data: new Uint8Array(await blob.arrayBuffer()),
+      width: canvas.width,
+      height: canvas.height,
+    };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}

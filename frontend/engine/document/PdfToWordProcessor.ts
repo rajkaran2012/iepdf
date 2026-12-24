@@ -178,7 +178,11 @@ async function loadPdf(bytes: Uint8Array, password?: string) {
       import.meta.url,
     ).toString();
   }
-  const task = pdfjs.getDocument({ data: bytes, ...(password ? { password } : {}) });
+  const task = pdfjs.getDocument({
+    data: bytes,
+    isOffscreenCanvasSupported: false,
+    ...(password ? { password } : {}),
+  });
   const pdf = await task.promise;
   return pdf;
 }

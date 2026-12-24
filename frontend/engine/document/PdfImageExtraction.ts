@@ -99,7 +99,13 @@ export async function extractPageImageResources(
     seen.add(id);
 
     const shared = id.startsWith("g_");
-    const data = await readPdfObject(shared ? caches.commonObjs : caches.objs, id);
+    let data: unknown;
+    try {
+      data = await readPdfObject(shared ? caches.commonObjs : caches.objs, id);
+    } catch {
+      // A missing image must not prevent extraction of the PDF's readable text.
+      continue;
+    }
     if (!data || typeof data !== "object") continue;
 
     resources.push({

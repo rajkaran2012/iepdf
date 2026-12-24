@@ -76,6 +76,37 @@ export function splitLineAtColumnGaps(line: TextItem[], pageWidth: number) {
   return columns;
 }
 
+
+/**
+ * Conservatively detects a stable two-column page from the horizontal
+ * starting positions of text lines. Requires multiple lines on both sides
+ * and a substantial gutter to avoid treating ordinary paragraph indents
+ * as columns.
+ */
+export function detectTwoColumnLayout(lines: TextItem[][], pageWidth: number) {
+  if (!Number.isFinite(pageWidth) || pageWidth <= 0) return null;
+  const starts = lines
+    .map((line) => line.find((item) => Boolean(item.str?.trim()))?.transform?.[4])
+    .filter((x): x is number => typeof x === "number" && Number.isFinite(x))
+    .sort((a, b) => a - b);
+  if (starts.length < 4) return null;
+
+  const minimumGutter = Math.max(48, pageWidth * 0.12);
+  let bestGap = 0;
+  let bestIndex = -1;
+  for (let index = 1; index < starts.length; index += 1) {
+    const gap = starts[index] - starts[index - 1];
+    if (gap > bestGap) {
+      bestGap = gap;
+      bestIndex = index;
+    }
+  }
+  if (bestIndex < 2 || starts.length - bestIndex < 2 || bestGap < minimumGutter) {
+    return null;
+  }
+  return { columnCount: 2 as const, splitX: (starts[bestIndex - 1] + starts[bestIndex]) / 2 };
+}
+
 export function shouldUseOcrForPage(items: TextItem[], hasImageContent: boolean) {
   const textLength = items.reduce((total, item) => total + (item.str?.trim().length ?? 0), 0);
   // A page with a large scanned image and only a few selectable characters is

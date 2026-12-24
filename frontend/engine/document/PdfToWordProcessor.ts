@@ -220,6 +220,7 @@ type PdfWordSection = {
     page: {
       size: { width: number; height: number };
       margin: { top: number; right: number; bottom: number; left: number };
+      column?: { count: number; space: number };
     };
   };
   children: Paragraph[];
@@ -288,9 +289,21 @@ export class PdfToWordProcessor {
         const hasImageContent = operatorList.fnArray.some((operator) => imageOperators.has(operator));
         const useOcr = shouldUseOcrForPage(items, hasImageContent);
 
+        // When the page has strong two-column evidence, order text by column
+        // (top-to-bottom in the left column, then top-to-bottom in the right).
+        // Word's section column layout then flows the editable paragraphs into
+        // two real columns instead of preserving the PDF's row-wise coordinates.
+        const columnLayout = detectTwoColumnLayout(lines, viewport.width);
+        const orderedLines = columnLayout
+          ? [
+              ...lines.filter((line) => (line[0]?.transform?.[4] ?? 0) < columnLayout.splitX),
+              ...lines.filter((line) => (line[0]?.transform?.[4] ?? 0) >= columnLayout.splitX),
+            ]
+          : lines;
+
         // Keep selectable text even when a page also needs OCR. OCR supplements
         // sparse text on mixed pages; it must never replace text already extracted.
-        lines.forEach((line, index) => {
+        orderedLines.forEach((line, index) => {
           const paragraph = makeParagraph(line, 0, index);
           if (paragraph) pageChildren.push(paragraph);
         });
@@ -336,6 +349,7 @@ export class PdfToWordProcessor {
                   height: pdfPointsToDocxTwips(viewport.height),
                 },
                 margin: { top: 720, right: 720, bottom: 720, left: 720 },
+                ...(columnLayout ? { column: { count: 2, space: 720 } } : {}),
               },
             },
             children: pageChildren,
@@ -362,7 +376,7 @@ export class PdfToWordProcessor {
         ocrPages,
         warnings: [
           ...warnings,
-          "This conversion reconstructs editable text and basic headings. Complex tables, embedded images, columns, headers, footers and exact page positioning may need manual correction.",
+          "This conversion reconstructs editable text, basic headings and detected two-column text flow. Complex tables, embedded images, headers, footers and exact page positioning may need manual correction.",
         ],
       };
     } finally {

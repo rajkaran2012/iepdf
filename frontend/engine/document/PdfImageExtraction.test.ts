@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { extractPageImageResources } from "./PdfImageExtraction";
+import { decodePdfImageData, extractPageImageResources } from "./PdfImageExtraction";
 
 function cache(values: Record<string, unknown> = {}) {
   return {
@@ -21,6 +21,53 @@ const operators = {
   paintInlineImageXObjectGroup: 13,
   paintImageXObjectRepeat: 14,
 };
+
+describe("decodePdfImageData", () => {
+  it("decodes packed 1-bit grayscale pixels, including row padding", () => {
+    const result = decodePdfImageData({
+      width: 3,
+      height: 2,
+      kind: 1,
+      data: new Uint8Array([0b10100000, 0b01000000]),
+    });
+    expect(result).toEqual(new Uint8Array([
+      255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255,
+      0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255,
+    ]));
+  });
+
+  it("expands RGB pixels to opaque RGBA", () => {
+    const result = decodePdfImageData({
+      width: 2,
+      height: 1,
+      kind: 2,
+      data: new Uint8Array([255, 0, 10, 20, 30, 40]),
+    });
+    expect(result).toEqual(new Uint8Array([
+      255, 0, 10, 255, 20, 30, 40, 255,
+    ]));
+  });
+
+  it("preserves RGBA pixels and alpha values", () => {
+    const pixels = new Uint8Array([10, 20, 30, 0, 40, 50, 60, 128]);
+    const result = decodePdfImageData({
+      width: 2,
+      height: 1,
+      kind: 3,
+      data: pixels,
+    });
+    expect(result).toEqual(pixels);
+    expect(result).not.toBe(pixels);
+  });
+
+  it("rejects unsupported formats, truncated buffers and unsafe dimensions", () => {
+    expect(decodePdfImageData({ width: 1, height: 1, kind: 99, data: new Uint8Array(4) })).toBeNull();
+    expect(decodePdfImageData({ width: 2, height: 1, kind: 2, data: new Uint8Array(5) })).toBeNull();
+    expect(decodePdfImageData({ width: 9, height: 1, kind: 1, data: new Uint8Array(1) })).toBeNull();
+    expect(decodePdfImageData({ width: 0, height: 1, kind: 3, data: new Uint8Array(4) })).toBeNull();
+    expect(decodePdfImageData(null)).toBeNull();
+  });
+});
 
 describe("extractPageImageResources", () => {
   it("retrieves page-local resources from objs asynchronously", async () => {

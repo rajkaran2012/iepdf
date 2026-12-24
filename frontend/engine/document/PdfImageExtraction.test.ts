@@ -69,6 +69,64 @@ describe("decodePdfImageData", () => {
   });
 });
 
+
+describe("encodePdfImageAsPng", () => {
+  it("encodes decoded RGBA pixels as a real PNG and preserves dimensions", async () => {
+    const originalDocument = globalThis.document;
+    const pngBytes = new Uint8Array([137, 80, 78, 71]);
+    const context = {
+      createImageData: vi.fn((width: number, height: number) => ({
+        data: new Uint8ClampedArray(width * height * 4),
+      })),
+      putImageData: vi.fn(),
+    };
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn(() => context),
+      toBlob: vi.fn((callback: BlobCallback) => callback(new Blob([pngBytes], { type: "image/png" }))),
+    };
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => canvas),
+    });
+    try {
+      const { encodePdfImageAsPng } = await import("./PdfImageExtraction");
+      const result = await encodePdfImageAsPng({
+        width: 1,
+        height: 1,
+        kind: 3,
+        data: new Uint8Array([10, 20, 30, 0]),
+      });
+      expect(result).toEqual({ data: pngBytes, width: 1, height: 1 });
+      expect(context.createImageData).toHaveBeenCalledWith(1, 1);
+      expect(context.putImageData).toHaveBeenCalledOnce();
+      expect(canvas.toBlob).toHaveBeenCalledOnce();
+      expect(canvas.width).toBe(0);
+      expect(canvas.height).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+      if (originalDocument) vi.stubGlobal("document", originalDocument);
+    }
+  });
+
+  it("returns null for unsupported image data without creating a canvas", async () => {
+    const createElement = vi.fn();
+    vi.stubGlobal("document", { createElement });
+    try {
+      const { encodePdfImageAsPng } = await import("./PdfImageExtraction");
+      await expect(encodePdfImageAsPng({
+        width: 1,
+        height: 1,
+        kind: 99,
+        data: new Uint8Array([1, 2, 3, 4]),
+      })).resolves.toBeNull();
+      expect(createElement).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("extractPageImageResources", () => {
   it("retrieves page-local resources from objs asynchronously", async () => {
     const image = { width: 200, height: 100, data: new Uint8Array(8) };

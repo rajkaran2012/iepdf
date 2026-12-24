@@ -152,6 +152,12 @@ describe("DOCX archive security validation", () => {
     expect(() => validateDocxArchive(createDocxWithDataDescriptor({ signature: false }))).not.toThrow();
   });
 
+  it("accepts an unsigned data descriptor when its CRC equals the optional signature value", () => {
+    expect(() => validateDocxArchive(
+      createDocxWithDataDescriptor({ signature: false, crc: 0x08074b50 }),
+    )).not.toThrow();
+  });
+
   it("rejects data descriptors with a CRC that disagrees with the central directory", () => {
     const original = zipSync(validParts);
     const view = new DataView(original.buffer, original.byteOffset, original.byteLength);

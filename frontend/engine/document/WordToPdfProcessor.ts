@@ -110,6 +110,7 @@ export function validateDocxArchive(bytes: Uint8Array) {
     const localNameEnd = localNameStart + localNameLength;
     const localDataStart = localNameEnd + localExtraLength;
     const localDataEnd = localDataStart + compressed;
+    let localEntryEnd = localDataEnd;
     if (
       localNameEnd > centralOffset || localDataStart > centralOffset ||
       localDataEnd > centralOffset ||
@@ -119,7 +120,22 @@ export function validateDocxArchive(bytes: Uint8Array) {
     ) {
       throw new Error("The DOCX package contains inconsistent ZIP entry headers.");
     }
-    localEntryRanges.push({ start: localHeaderOffset, end: localDataEnd });
+    if ((flags & 0x0008) !== 0) {
+      const hasDescriptorSignature =
+        localDataEnd + 4 <= centralOffset && view.getUint32(localDataEnd, true) === 0x08074b50;
+      const descriptorStart = localDataEnd + (hasDescriptorSignature ? 4 : 0);
+      const descriptorEnd = descriptorStart + 12;
+      if (
+        descriptorEnd > centralOffset ||
+        view.getUint32(descriptorStart, true) !== expectedCrc ||
+        view.getUint32(descriptorStart + 4, true) !== compressed ||
+        view.getUint32(descriptorStart + 8, true) !== uncompressed
+      ) {
+        throw new Error("The DOCX package contains an invalid ZIP data descriptor.");
+      }
+      localEntryEnd = descriptorEnd;
+    }
+    localEntryRanges.push({ start: localHeaderOffset, end: localEntryEnd });
     localEntryRanges.sort((a, b) => a.start - b.start);
     for (let rangeIndex = 1; rangeIndex < localEntryRanges.length; rangeIndex += 1) {
       if (localEntryRanges[rangeIndex].start < localEntryRanges[rangeIndex - 1].end) {

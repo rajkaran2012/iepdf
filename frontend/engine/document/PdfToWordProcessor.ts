@@ -301,12 +301,9 @@ export class PdfToWordProcessor {
         const items = content.items as TextItem[];
         const lines = groupTextIntoLines(items);
         const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-        const operatorList = typeof page.getOperatorList === "function"
-          ? await page.getOperatorList()
-          : { fnArray: [] as number[] };
+        const operatorList = await page.getOperatorList();
         const imageOperatorValues = {
           paintImageXObject: pdfjs.OPS.paintImageXObject,
-          paintJpegXObject: pdfjs.OPS.paintJpegXObject,
           paintInlineImageXObject: pdfjs.OPS.paintInlineImageXObject,
           paintInlineImageXObjectGroup: pdfjs.OPS.paintInlineImageXObjectGroup,
           paintImageXObjectRepeat: pdfjs.OPS.paintImageXObjectRepeat,

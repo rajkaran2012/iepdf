@@ -296,6 +296,7 @@ export class WordToPdfProcessor {
       message: "Converting DOCX locally in your browser",
     });
     const result = await convert(wasmModule, bytes);
+    if (options.signal?.aborted) throw new DOMException("Conversion cancelled.", "AbortError");
     return {
       sourceName: file.name,
       file: outputFile(new Uint8Array(result), file.name),

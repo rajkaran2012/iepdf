@@ -90,6 +90,55 @@ describe("DOCX archive security validation", () => {
     expect(() => validateDocxArchive(bytes)).toThrow(/overlapping ZIP entries/);
   });
 
+  it("rejects data descriptors with a CRC that disagrees with the central directory", () => {
+    const original = zipSync(validParts);
+    const originalView = new DataView(original.buffer, original.byteOffset, original.byteLength);
+    const endRecord = findSignature(original, 0x06054b50);
+    const centralOffset = originalView.getUint32(endRecord + 16, true);
+    const localOffset = originalView.getUint32(centralOffset + 42, true);
+    const nameLength = originalView.getUint16(localOffset + 26, true);
+    const extraLength = originalView.getUint16(localOffset + 28, true);
+    const compressed = originalView.getUint32(centralOffset + 20, true);
+    const uncompressed = originalView.getUint32(centralOffset + 24, true);
+    const crc = originalView.getUint32(centralOffset + 16, true);
+    const dataEnd = localOffset + 30 + nameLength + extraLength + compressed;
+    const descriptor = new Uint8Array(16);
+    const descriptorView = new DataView(descriptor.buffer);
+    descriptorView.setUint32(0, 0x08074b50, true);
+    descriptorView.setUint32(4, crc ^ 0xffffffff, true);
+    descriptorView.setUint32(8, compressed, true);
+    descriptorView.setUint32(12, uncompressed, true);
+
+    const bytes = new Uint8Array(original.length + descriptor.length);
+    bytes.set(original.subarray(0, dataEnd));
+    bytes.set(descriptor, dataEnd);
+    bytes.set(original.subarray(dataEnd, endRecord), dataEnd + descriptor.length);
+    bytes.set(original.subarray(endRecord), endRecord + descriptor.length);
+
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const newEndRecord = endRecord + descriptor.length;
+    const newCentralOffset = centralOffset + descriptor.length;
+    let central = newCentralOffset;
+    const entryCount = view.getUint16(newEndRecord + 10, true);
+    for (let index = 0; index < entryCount; index += 1) {
+      const entryNameLength = view.getUint16(central + 28, true);
+      const entryExtraLength = view.getUint16(central + 30, true);
+      const entryCommentLength = view.getUint16(central + 32, true);
+      if (index === 0) {
+        view.setUint16(central + 8, view.getUint16(central + 8, true) | 0x0008, true);
+      }
+      central += 46 + entryNameLength + entryExtraLength + entryCommentLength;
+    }
+    view.setUint16(localOffset + 6, view.getUint16(localOffset + 6, true) | 0x0008, true);
+    view.setUint32(localOffset + 14, 0, true);
+    view.setUint32(localOffset + 18, 0, true);
+    view.setUint32(localOffset + 22, 0, true);
+    view.setUint32(newEndRecord + 16, newCentralOffset, true);
+
+    expect(() => validateDocxArchive(bytes)).toThrow(/data descriptor/i);
+  });
+
+
   it("rejects highly compressed archive entries", () => {
     const bytes = zipSync({
       ...validParts,

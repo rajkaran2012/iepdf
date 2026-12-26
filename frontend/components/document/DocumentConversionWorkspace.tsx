@@ -67,6 +67,17 @@ function downloadFile(file: File) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+async function downloadFilesAsZip(files: File[], mode: Mode) {
+  const entries: Record<string, Uint8Array> = {};
+  const usedNames = new Set<string>();
+  for (const file of files) {
+    const archiveName = getUniqueArchiveFileName(file.name, usedNames);
+    entries[archiveName] = new Uint8Array(await file.arrayBuffer());
+  }
+  const archive = zipSync(entries, { level: 6 });
+  downloadFile(new File([archive], `${mode}-converted.zip`, { type: "application/zip" }));
+}
+
 export default function DocumentConversionWorkspace({ mode }: { mode: Mode }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const toast = useToast();
@@ -124,6 +135,7 @@ export default function DocumentConversionWorkspace({ mode }: { mode: Mode }) {
     if (busy || selected.length === 0) return;
     setBusy(true);
     cancelledRef.current = false;
+    const completedOutputs: File[] = [];
     try {
       const pdfProcessor = mode === "pdf-to-word" ? new PdfToWordProcessor() : null;
       const wordProcessor = mode === "word-to-pdf" ? new WordToPdfProcessor() : null;
@@ -156,6 +168,7 @@ export default function DocumentConversionWorkspace({ mode }: { mode: Mode }) {
               warnings: result.warnings,
               ocrPages: result.ocrPages,
             });
+            completedOutputs.push(result.file);
           } else if (wordProcessor) {
             const result = await wordProcessor.convert(item.file, {
               onProgress: (progress) => updateFile(item.id, {
@@ -169,6 +182,7 @@ export default function DocumentConversionWorkspace({ mode }: { mode: Mode }) {
               message: "Conversion completed",
               output: result.file,
             });
+            completedOutputs.push(result.file);
           }
         } catch (error) {
           updateFile(item.id, {
@@ -181,6 +195,11 @@ export default function DocumentConversionWorkspace({ mode }: { mode: Mode }) {
       }
     } catch (error) {
       toast.error({ title: "Conversion could not start", message: error instanceof Error ? error.message : "Unable to reserve this conversion task." });
+      if (completedOutputs.length === 1) {
+        downloadFile(completedOutputs[0]);
+      } else if (completedOutputs.length > 1) {
+        await downloadFilesAsZip(completedOutputs, mode);
+      }
     } finally {
       setBusy(false);
     }

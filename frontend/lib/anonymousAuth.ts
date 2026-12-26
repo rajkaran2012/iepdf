@@ -1,4 +1,4 @@
-﻿import { API_URL } from "@/lib/api";
+import { API_URL } from "@/lib/api";
 import { getTurnstileToken } from "@/components/security/AnonymousTurnstile";
 
 type AnonymousTokenResponse = {
@@ -18,9 +18,12 @@ let accessTokenExpiresAt = 0;
 let sessionPromise: Promise<string> | null = null;
 
 export class AnonymousSessionError extends Error {
-  constructor(message: string) {
+  readonly statusCode?: number;
+
+  constructor(message: string, statusCode?: number) {
     super(message);
     this.name = "AnonymousSessionError";
+    this.statusCode = statusCode;
   }
 }
 
@@ -79,6 +82,7 @@ async function requestTokens(
         : response.status === 503
           ? "Anonymous access is temporarily unavailable. Your session has been preserved; please try again later."
           : "Unable to establish your anonymous session. Please try again.",
+      response.status,
     );
   }
 
@@ -108,6 +112,12 @@ function saveTokens(data: AnonymousTokenResponse): string {
   return accessToken;
 }
 
+async function issueNewSession(): Promise<string> {
+  const turnstileToken = await getTurnstileToken();
+  const issued = await requestTokens("issue", undefined, turnstileToken);
+  return saveTokens(issued);
+}
+
 async function establishSession(): Promise<string> {
   if (typeof window === "undefined") {
     throw new AnonymousSessionError("Anonymous access is available in the browser.");
@@ -124,13 +134,29 @@ async function establishSession(): Promise<string> {
   }
 
   if (storedRefreshToken) {
-    const refreshed = await requestTokens("refresh", storedRefreshToken);
-    return saveTokens(refreshed);
+    try {
+      const refreshed = await requestTokens("refresh", storedRefreshToken);
+      return saveTokens(refreshed);
+    } catch (error) {
+      // A 401 means the stored credential is expired, revoked, or has already
+      // been consumed. Discard only that invalid credential and establish a
+      // fresh Turnstile-verified anonymous session. Do not retry on 429/503:
+      // those indicate rate limiting or infrastructure failure.
+      if (!(error instanceof AnonymousSessionError) || error.statusCode !== 401) {
+        throw error;
+      }
+
+      try {
+        window.localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        throw new AnonymousSessionError(
+          "Your browser could not reset the expired anonymous session. Enable site storage and try again.",
+        );
+      }
+    }
   }
 
-  const turnstileToken = await getTurnstileToken();
-  const issued = await requestTokens("issue", undefined, turnstileToken);
-  return saveTokens(issued);
+  return issueNewSession();
 }
 
 export async function getAnonymousAccessToken(): Promise<string> {

@@ -50,6 +50,7 @@ ACCOUNT_REFRESH_COOKIE_PATH = "/accounts"
 ACCOUNT_ALLOWED_ORIGINS = {
     "https://iepdf.com",
     "https://www.iepdf.com",
+    "https://iepdf-web-git-feat-pdf-word-converters-rajkaran-7531s-projects.vercel.app",
     "http://localhost:3000",
 }
 

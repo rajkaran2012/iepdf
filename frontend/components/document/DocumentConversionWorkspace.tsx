@@ -195,13 +195,12 @@ export default function DocumentConversionWorkspace({ mode }: { mode: Mode }) {
       }
     } catch (error) {
       toast.error({ title: "Conversion could not start", message: error instanceof Error ? error.message : "Unable to reserve this conversion task." });
-    }
-    if (completedOutputs.length === 1) {
-      downloadFile(completedOutputs[0]);
-    } else if (completedOutputs.length > 1) {
-      await downloadFilesAsZip(completedOutputs, mode);
-    }
     } finally {
+      if (completedOutputs.length === 1) {
+        downloadFile(completedOutputs[0]);
+      } else if (completedOutputs.length > 1) {
+        await downloadFilesAsZip(completedOutputs, mode);
+      }
       setBusy(false);
     }
   };

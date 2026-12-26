@@ -406,7 +406,8 @@ export class PdfToWordProcessor {
               width: Math.max(0, item.width ?? 0),
             })),
         );
-        const detectedTable = detectSimpleTextTable(positionedFragments, viewport.width);
+        // Two-column prose has repeated x positions too, but must remain column flow.
+        const detectedTable = columnLayout ? null : detectSimpleTextTable(positionedFragments, viewport.width);
         let tableInserted = false;
         const tableCellTexts = new Set(
           detectedTable?.rows.flat().map((cell) => cell.replace(/\\s+/g, "").toLocaleLowerCase()).filter(Boolean) ?? [],

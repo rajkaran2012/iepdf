@@ -45,6 +45,8 @@ from security.rate_limit import enforce_rate_limit
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
 
+logger = logging.getLogger(__name__)
+
 ACCOUNT_REFRESH_COOKIE = "iepdf_account_refresh"
 ACCOUNT_REFRESH_COOKIE_PATH = "/accounts"
 ACCOUNT_ALLOWED_ORIGINS = {
@@ -358,15 +360,55 @@ def issue_anonymous_access(
     session: Session = Depends(get_db),
 ) -> dict[str, object]:
     """Issue an anonymous identity with a persistent, bounded refresh session."""
-    enforce_rate_limit(
-        session,
-        "anonymous-issue",
-        _anonymous_client_ip(request),
-    )
-    verify_turnstile_token(payload.turnstile_token)
-    _, identity = create_anonymous_token()
-    refresh_token = create_refresh_session(session, identity)
-    refresh_claims = decode_anonymous_refresh_claims(refresh_token)
+    # Temporary staging diagnostics: record only stage names and status/class,
+    # never client IPs, tokens, request bodies, or exception messages.
+    try:
+        client_ip = _anonymous_client_ip(request)
+    except HTTPException as exc:
+        logger.warning("anonymous_issue_diagnostic stage=client_ip result=failed status=%s", exc.status_code)
+        raise
+    logger.info("anonymous_issue_diagnostic stage=client_ip result=ok")
+
+    try:
+        enforce_rate_limit(session, "anonymous-issue", client_ip)
+    except HTTPException as exc:
+        logger.warning("anonymous_issue_diagnostic stage=rate_limit result=failed status=%s", exc.status_code)
+        raise
+    except Exception as exc:
+        logger.error("anonymous_issue_diagnostic stage=rate_limit result=error exception_class=%s", type(exc).__name__)
+        raise
+    logger.info("anonymous_issue_diagnostic stage=rate_limit result=ok")
+
+    try:
+        verify_turnstile_token(payload.turnstile_token)
+    except HTTPException as exc:
+        logger.warning("anonymous_issue_diagnostic stage=turnstile result=failed status=%s", exc.status_code)
+        raise
+    except Exception as exc:
+        logger.error("anonymous_issue_diagnostic stage=turnstile result=error exception_class=%s", type(exc).__name__)
+        raise
+    logger.info("anonymous_issue_diagnostic stage=turnstile result=ok")
+
+    try:
+        _, identity = create_anonymous_token()
+    except HTTPException as exc:
+        logger.warning("anonymous_issue_diagnostic stage=anonymous_token result=failed status=%s", exc.status_code)
+        raise
+    except Exception as exc:
+        logger.error("anonymous_issue_diagnostic stage=anonymous_token result=error exception_class=%s", type(exc).__name__)
+        raise
+    logger.info("anonymous_issue_diagnostic stage=anonymous_token result=ok")
+
+    try:
+        refresh_token = create_refresh_session(session, identity)
+        refresh_claims = decode_anonymous_refresh_claims(refresh_token)
+    except HTTPException as exc:
+        logger.warning("anonymous_issue_diagnostic stage=refresh_session result=failed status=%s", exc.status_code)
+        raise
+    except Exception as exc:
+        logger.error("anonymous_issue_diagnostic stage=refresh_session result=error exception_class=%s", type(exc).__name__)
+        raise
+    logger.info("anonymous_issue_diagnostic stage=refresh_session result=ok")
     return _anonymous_token_response(
         identity,
         refresh_token,
@@ -444,9 +486,6 @@ def get_anonymous_plan(
         "priority_eligible": FREE_POLICY.priority_eligible,
         "tools": tools,
     }
-logger = logging.getLogger(__name__)
-
-
 class PlanAssignmentRequest(BaseModel):
     """Manual plan assignment restricted to configured administrators."""
     model_config = ConfigDict(extra="forbid")

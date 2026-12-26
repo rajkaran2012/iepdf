@@ -43,6 +43,7 @@ app.add_middleware(
         "https://iepdf.vercel.app",
         "https://iepdf.com",
         "https://www.iepdf.com",
+        "https://iepdf-web-git-feat-pdf-word-converters-rajkaran-7531s-projects.vercel.app",
         "http://localhost:3000",
     ],
     allow_credentials=True,

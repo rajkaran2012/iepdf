@@ -15,12 +15,21 @@ from security.plan_policy import (
 
 
 class PlanPolicyTests(unittest.TestCase):
-    def test_all_five_tools_are_configured(self):
+    def test_all_seven_tools_are_configured(self):
         expected = {
-            "merge", "split", "compress", "pdf-to-jpg", "jpg-to-pdf"
+            "merge", "split", "compress", "pdf-to-jpg", "jpg-to-pdf",
+            "pdf-to-word", "word-to-pdf",
         }
         self.assertEqual(set(FREE_POLICY.tools), expected)
         self.assertEqual(set(PAID_POLICY.tools), expected)
+
+    def test_document_conversion_limits_follow_free_and_paid_batch_limits(self):
+        self.assertEqual(FREE_POLICY.tools["pdf-to-word"].max_files, 5)
+        self.assertEqual(FREE_POLICY.tools["word-to-pdf"].max_files, 5)
+        self.assertEqual(PAID_POLICY.tools["pdf-to-word"].max_files, 100)
+        self.assertEqual(PAID_POLICY.tools["word-to-pdf"].max_files, 100)
+        self.assertEqual(FREE_POLICY.tools["pdf-to-word"].max_file_size_bytes, 25 * 1024 * 1024)
+        self.assertEqual(PAID_POLICY.tools["word-to-pdf"].max_file_size_bytes, 500 * 1024 * 1024)
 
     def test_merge_file_limits(self):
         self.assertEqual(FREE_POLICY.tools["merge"].max_files, 5)
@@ -76,7 +85,7 @@ class PlanPolicyTests(unittest.TestCase):
         self.assertEqual(SPECIAL_MERGE_LIMIT.max_total_size_bytes, 200 * 1024 * 1024)
 
     def test_special_entitlement_does_not_change_other_tools(self):
-        for tool_id in ("split", "compress", "pdf-to-jpg", "jpg-to-pdf"):
+        for tool_id in ("split", "compress", "pdf-to-jpg", "jpg-to-pdf", "pdf-to-word", "word-to-pdf"):
             self.assertEqual(
                 get_tool_limit(FREE_POLICY, tool_id, special_merge_authorized=True),
                 FREE_POLICY.tools[tool_id],

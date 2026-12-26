@@ -1,6 +1,9 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
+from database import engine
 from utils import ensure_directories
 from security.origin_verification import OriginVerificationMiddleware
 
@@ -10,6 +13,7 @@ from routers.pdf_to_jpg import router as pdf_to_jpg_router
 from routers.jpg_to_pdf import router as jpg_to_pdf_router
 from routers.compress import router as compress_router
 from routers.accounts import router as accounts_router
+from routers.word_to_pdf import router as word_to_pdf_router
 
 # ==========================================
 # CREATE FASTAPI APP
@@ -39,6 +43,7 @@ app.add_middleware(
         "https://iepdf.vercel.app",
         "https://iepdf.com",
         "https://www.iepdf.com",
+        "https://iepdf-web-git-feat-pdf-word-converters-rajkaran-7531s-projects.vercel.app",
         "http://localhost:3000",
     ],
     allow_credentials=True,
@@ -56,6 +61,25 @@ app.include_router(pdf_to_jpg_router)
 app.include_router(jpg_to_pdf_router)
 app.include_router(compress_router)
 app.include_router(accounts_router)
+app.include_router(word_to_pdf_router)
+
+# ==========================================
+# HEALTH CHECKS
+# ==========================================
+
+@app.get("/health/database")
+def database_health():
+    """Verify database connectivity with a read-only query."""
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1")).scalar_one()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=503,
+            detail="Database is temporarily unavailable.",
+        ) from None
+
+    return {"status": "healthy", "database": "connected"}
 
 # ==========================================
 # ROOT

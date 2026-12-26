@@ -16,6 +16,8 @@ ToolId = Literal[
     "compress",
     "pdf-to-jpg",
     "jpg-to-pdf",
+    "pdf-to-word",
+    "word-to-pdf",
 ]
 
 PlanId = Literal["free", "paid"]
@@ -67,6 +69,8 @@ def _tool_limits(
         "compress": ToolLimit(1, 1, file_size, total_size),
         "pdf-to-jpg": ToolLimit(1, 1, file_size, total_size),
         "jpg-to-pdf": ToolLimit(1, image_files, file_size, total_size),
+        "pdf-to-word": ToolLimit(1, image_files, file_size, total_size),
+        "word-to-pdf": ToolLimit(1, image_files, file_size, total_size),
     }
 
 

@@ -18,7 +18,9 @@ export type BrowserReservationTool =
     | "split"
     | "compress"
     | "pdf-to-jpg"
-    | "jpg-to-pdf";
+    | "jpg-to-pdf"
+    | "pdf-to-word"
+    | "word-to-pdf";
 
 export async function reserveBrowserTask(
     toolId: BrowserReservationTool

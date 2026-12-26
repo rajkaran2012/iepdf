@@ -60,6 +60,14 @@ export default function RegisterPage() {
         return;
       }
 
+      if (response.status === 429) {
+        setState("error");
+        setMessage(
+          "Too many registration attempts for this email address. Please try again after the rate limit resets."
+        );
+        return;
+      }
+
       if (response.status === 503) {
         setState("error");
         setMessage(

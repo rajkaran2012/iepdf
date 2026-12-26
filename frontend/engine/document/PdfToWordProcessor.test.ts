@@ -1,0 +1,592 @@
+import { describe, expect, it, vi } from "vitest";
+import { PdfToWordProcessor } from "./PdfToWordProcessor";
+
+vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
+  GlobalWorkerOptions: {},
+  getDocument: vi.fn(),
+  OPS: { paintImageXObject: 1, paintInlineImageXObject: 2 },
+}));
+
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { createWorker } from "tesseract.js";
+import { encodePdfImageAsPng, extractPageImageResources } from "./PdfImageExtraction";
+
+vi.mock("tesseract.js", () => ({ createWorker: vi.fn() }));
+vi.mock("./PdfImageExtraction", () => ({
+  encodePdfImageAsPng: vi.fn(),
+  extractPageImageResources: vi.fn(async () => []),
+}));
+
+import { Packer, Paragraph, TextRun } from "docx";
+import { unzipSync } from "fflate";
+import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
+
+describe("groupTextIntoLines", () => {
+  it("groups fragments on the same baseline and orders them from left to right", () => {
+    const lines = groupTextIntoLines([
+      { str: "world", transform: [1, 0, 0, 12, 40, 100], fontName: "Regular" },
+      { str: "Hello", transform: [1, 0, 0, 12, 10, 100.4], fontName: "Regular" },
+      { str: "Next line", transform: [1, 0, 0, 12, 10, 80], fontName: "Regular" },
+    ]);
+
+    expect(lines).toHaveLength(2);
+    expect(lines[0].map((item) => item.str)).toEqual(["Hello", "world"]);
+    expect(lines[1].map((item) => item.str)).toEqual(["Next line"]);
+  });
+
+  it("ignores empty text and fragments without positional transforms", () => {
+    const lines = groupTextIntoLines([
+      { str: "  ", transform: [1, 0, 0, 12, 0, 100] },
+      { str: "unpositioned" },
+      { str: "visible", transform: [1, 0, 0, 12, 0, 80] },
+    ]);
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0].map((item) => item.str)).toEqual(["visible"]);
+  });
+});
+
+
+
+describe("PDF column gap detection", () => {
+  it("splits text fragments into columns when the horizontal gutter is wide", () => {
+    const line = [
+      { str: "Right", transform: [1, 0, 0, 12, 360, 700], width: 40 },
+      { str: "Left", transform: [1, 0, 0, 12, 40, 700], width: 35 },
+      { str: "column", transform: [1, 0, 0, 12, 80, 700], width: 45 },
+    ];
+
+    const columns = splitLineAtColumnGaps(line, 612);
+    expect(columns).toHaveLength(2);
+    expect(columns.map((column) => column.map((item) => item.str))).toEqual([
+      ["Left", "column"],
+      ["Right"],
+    ]);
+  });
+
+  it("keeps ordinary sentence spacing in a single column", () => {
+    const line = [
+      { str: "Hello", transform: [1, 0, 0, 12, 40, 700], width: 30 },
+      { str: "world", transform: [1, 0, 0, 12, 75, 700], width: 35 },
+    ];
+
+    expect(splitLineAtColumnGaps(line, 612).map((column) => column.map((item) => item.str)))
+      .toEqual([["Hello", "world"]]);
+  });
+
+  it("does not split when page width is invalid or fragments are insufficient", () => {
+    const one = [{ str: "Only", transform: [1, 0, 0, 12, 40, 700], width: 30 }];
+    expect(splitLineAtColumnGaps(one, 612)).toEqual([one]);
+    expect(splitLineAtColumnGaps([
+      ...one,
+      { str: "Next", transform: [1, 0, 0, 12, 80, 700], width: 30 },
+    ], Number.NaN)).toHaveLength(1);
+  });
+});
+
+
+describe("PDF page-level column layout detection", () => {
+  const makeLine = (label: string, x: number, y: number) => [
+    { str: label, transform: [1, 0, 0, 12, x, y], width: 60 },
+  ];
+
+  it("detects two columns when several lines form a stable wide gutter", () => {
+    const layout = detectTwoColumnLayout([
+      makeLine("Left one", 40, 740),
+      makeLine("Right one", 340, 740),
+      makeLine("Left two", 40, 710),
+      makeLine("Right two", 340, 710),
+      makeLine("Left three", 40, 680),
+      makeLine("Right three", 340, 680),
+    ], 612);
+
+    expect(layout?.columnCount).toBe(2);
+    expect(layout?.splitX).toBe(190);
+  });
+
+  it("rejects ordinary paragraph indents and insufficient line evidence", () => {
+    expect(detectTwoColumnLayout([
+      makeLine("First", 40, 740),
+      makeLine("Indented", 70, 710),
+      makeLine("Third", 40, 680),
+      makeLine("Fourth", 70, 650),
+    ], 612)).toBeNull();
+
+    expect(detectTwoColumnLayout([
+      makeLine("Left", 40, 740),
+      makeLine("Right", 340, 740),
+      makeLine("Left two", 40, 710),
+    ], 612)).toBeNull();
+  });
+
+  it("rejects invalid page widths", () => {
+    const lines = [
+      makeLine("Left one", 40, 740),
+      makeLine("Right one", 340, 740),
+      makeLine("Left two", 40, 710),
+      makeLine("Right two", 340, 710),
+    ];
+    expect(detectTwoColumnLayout(lines, 0)).toBeNull();
+    expect(detectTwoColumnLayout(lines, Number.NaN)).toBeNull();
+  });
+});
+
+describe("PDF text spacing reconstruction", () => {
+  it("inserts a space when positioned text fragments have a visible gap", () => {
+    expect(needsSpaceBetweenTextItems(
+      { str: "Hello", transform: [1, 0, 0, 12, 10, 100], width: 25 },
+      { str: "world", transform: [1, 0, 0, 12, 40, 100], width: 28 },
+    )).toBe(true);
+  });
+
+  it("does not insert a space before punctuation", () => {
+    expect(needsSpaceBetweenTextItems(
+      { str: "Hello", transform: [1, 0, 0, 12, 10, 100], width: 25 },
+      { str: ",", transform: [1, 0, 0, 12, 40, 100], width: 3 },
+    )).toBe(false);
+  });
+
+  it("does not insert a space when fragments touch", () => {
+    expect(needsSpaceBetweenTextItems(
+      { str: "Hello", transform: [1, 0, 0, 12, 10, 100], width: 25 },
+      { str: "world", transform: [1, 0, 0, 12, 35.5, 100], width: 28 },
+    )).toBe(false);
+  });
+});
+
+
+describe("OCR canvas resource limits", () => {
+  it("accepts page dimensions within the safe pixel budget", () => {
+    expect(getSafeOcrCanvasDimensions(2000.2, 3000.1)).toEqual({
+      width: 2001,
+      height: 3001,
+    });
+  });
+
+  it("rejects pages exceeding the maximum canvas dimension", () => {
+    expect(() => getSafeOcrCanvasDimensions(9000, 1000)).toThrow(/too large for safe browser OCR/);
+  });
+
+  it("rejects pages exceeding the maximum total pixel budget", () => {
+    expect(() => getSafeOcrCanvasDimensions(5000, 4000)).toThrow(/too large for safe browser OCR/);
+  });
+
+  it("rejects invalid or non-positive dimensions", () => {
+    expect(() => getSafeOcrCanvasDimensions(Number.NaN, 100)).toThrow(/too large for safe browser OCR/);
+    expect(() => getSafeOcrCanvasDimensions(100, 0)).toThrow(/too large for safe browser OCR/);
+  });
+});
+
+describe("PDF page dimension conversion", () => {
+  it("converts PDF points to Word twips", () => {
+    expect(pdfPointsToDocxTwips(612)).toBe(12240);
+    expect(pdfPointsToDocxTwips(792)).toBe(15840);
+  });
+
+  it("uses safe bounds for unusually small or large page dimensions", () => {
+    expect(pdfPointsToDocxTwips(0)).toBe(12240);
+    expect(pdfPointsToDocxTwips(10)).toBe(1440);
+    expect(pdfPointsToDocxTwips(5000)).toBe(31680);
+  });
+});
+
+describe("PDF-to-Word DOCX output", () => {
+  it("writes editable text and the source page dimensions into the DOCX package", async () => {
+    const document = buildPdfWordDocument("fixture", [{
+      properties: {
+        page: {
+          size: { width: 12240, height: 15840 },
+          margin: { top: 720, right: 720, bottom: 720, left: 720 },
+        },
+      },
+      children: [new Paragraph({ children: [new TextRun({ text: "Editable fixture text" })] })],
+    }]);
+    const buffer = await Packer.toBuffer(document);
+    const entries = unzipSync(new Uint8Array(buffer));
+    const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+    expect(xml).toContain("Editable fixture text");
+    expect(xml).toMatch(/<w:pgSz[^>]*w:w="12240"[^>]*w:h="15840"/);
+  });
+});
+
+describe("PDF input and password handling", () => {
+  it("rejects a file without a PDF signature before loading the parser", async () => {
+    const file = new File([new Uint8Array([1, 2, 3, 4, 5])], "broken.pdf");
+    await expect(new PdfToWordProcessor().convert(file)).rejects.toThrow(/valid PDF signature/);
+    expect(getDocument).not.toHaveBeenCalled();
+  });
+
+  it("returns a clear message when the supplied PDF password is incorrect", async () => {
+    const passwordError = Object.assign(new Error("Password required"), {
+      name: "PasswordException",
+      code: 2,
+    });
+    vi.mocked(getDocument).mockReturnValueOnce({
+      promise: Promise.reject(passwordError),
+    } as never);
+    const file = new File(["%PDF-1.7"], "protected.pdf");
+
+    await expect(new PdfToWordProcessor().convert(file, { password: "wrong" }))
+      .rejects.toThrow(/password is incorrect/);
+  });
+});
+
+describe("selectable PDF text conversion", () => {
+  it("extracts positioned text without starting OCR and cleans up the PDF", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({
+        items: [
+          { str: "Invoice", transform: [1, 0, 0, 20, 40, 740], fontName: "Arial-Bold", width: 65 },
+          { str: "Number 1042", transform: [1, 0, 0, 12, 40, 710], fontName: "Arial", width: 80 },
+        ],
+      })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+
+    const result = await new PdfToWordProcessor().convert(
+      new File(["%PDF-1.7 fixture"], "invoice.pdf"),
+    );
+    const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
+    const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+    expect(xml).toContain("Invoice");
+    expect(xml).toContain("Number 1042");
+    expect(result.ocrPages).toEqual([]);
+    expect(createWorker).not.toHaveBeenCalled();
+    expect(pdf.destroy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("two-column PDF-to-Word conversion", () => {
+  it("writes two-column section properties and preserves left-column then right-column reading order", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({
+        items: [
+          { str: "Right one", transform: [1, 0, 0, 12, 340, 740], fontName: "Arial", width: 60 },
+          { str: "Left one", transform: [1, 0, 0, 12, 40, 740], fontName: "Arial", width: 60 },
+          { str: "Right two", transform: [1, 0, 0, 12, 340, 710], fontName: "Arial", width: 60 },
+          { str: "Left two", transform: [1, 0, 0, 12, 40, 710], fontName: "Arial", width: 60 },
+          { str: "Right three", transform: [1, 0, 0, 12, 340, 680], fontName: "Arial", width: 60 },
+          { str: "Left three", transform: [1, 0, 0, 12, 40, 680], fontName: "Arial", width: 60 },
+        ],
+      })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+
+    const result = await new PdfToWordProcessor().convert(
+      new File(["%PDF-1.7 fixture"], "two-column.pdf"),
+      { enableOcr: false },
+    );
+    const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
+    const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+    expect(xml).toMatch(/<w:cols[^>]*w:num="2"/);
+    const orderedText = [
+      "Left one", "Left two", "Left three",
+      "Right one", "Right two", "Right three",
+    ];
+    const positions = orderedText.map((value) => xml.indexOf(value));
+    expect(positions.every((position) => position >= 0)).toBe(true);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    expect(result.pages).toBe(1);
+    expect(result.ocrPages).toEqual([]);
+    expect(pdf.destroy).toHaveBeenCalledOnce();
+  });
+});
+
+describe("scanned PDF OCR conversion", () => {
+  it("recognizes a page with no selectable text and includes OCR text in the DOCX", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({ items: [] })),
+      render: vi.fn(() => ({ promise: Promise.resolve() })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [1] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+    const worker = {
+      recognize: vi.fn(async () => ({ data: { text: "Scanned invoice text", words: [{ text: "Scanned", bbox: { x0: 48, y0: 80, x1: 105, y1: 98 }, confidence: 96 }, { text: "invoice", bbox: { x0: 112, y0: 80, x1: 174, y1: 98 }, confidence: 96 }, { text: "text", bbox: { x0: 181, y0: 80, x1: 218, y1: 98 }, confidence: 96 }] } })),
+      terminate: vi.fn(async () => undefined),
+    };
+    vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => ({
+        width: 0,
+        height: 0,
+        getContext: vi.fn(() => ({})),
+      })),
+    });
+
+    try {
+      const file = new File(["%PDF-1.7 fixture"], "scan.pdf");
+      const result = await new PdfToWordProcessor().convert(file, { ocrLanguage: "eng" });
+      const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
+      const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+      expect(result.ocrPages).toEqual([1]);
+      expect(xml).toContain("Scanned invoice text");
+      expect(worker.recognize).toHaveBeenCalledTimes(1);
+      expect(worker.terminate).toHaveBeenCalledTimes(1);
+      expect(pdf.destroy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("Hindi scanned PDF OCR conversion", () => {
+  it("loads the Hindi language pack and preserves recognized Devanagari text", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({ items: [] })),
+      render: vi.fn(() => ({ promise: Promise.resolve() })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+    const worker = {
+      recognize: vi.fn(async () => ({ data: { text: "नमस्ते भारत", words: [{ text: "नमस्ते", bbox: { x0: 48, y0: 80, x1: 112, y1: 102 }, confidence: 94 }, { text: "भारत", bbox: { x0: 120, y0: 80, x1: 166, y1: 102 }, confidence: 94 }] } })),
+      terminate: vi.fn(async () => undefined),
+    };
+    vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => ({
+        width: 0,
+        height: 0,
+        getContext: vi.fn(() => ({})),
+      })),
+    });
+
+    try {
+      const result = await new PdfToWordProcessor().convert(
+        new File(["%PDF-1.7 fixture"], "hindi-scan.pdf"),
+        { ocrLanguage: "hin" },
+      );
+      const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
+      const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+      expect(createWorker).toHaveBeenLastCalledWith("hin", 1, expect.objectContaining({
+        workerPath: "/tesseract/worker.min.js",
+        langPath: "/tesseract/lang",
+      }));
+      expect(result.ocrPages).toEqual([1]);
+      expect(xml).toContain("नमस्ते भारत");
+      expect(worker.terminate).toHaveBeenCalledOnce();
+      expect(pdf.destroy).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("mixed scanned page OCR extraction", () => {
+  it("preserves selectable text and supplements it with OCR text without exact duplicates", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({
+        items: [
+          { str: "Invoice Number 1042", transform: [1, 0, 0, 12, 40, 740], fontName: "Arial", width: 120 },
+        ],
+      })),
+      render: vi.fn(() => ({ promise: Promise.resolve() })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [1] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+    const worker = {
+      recognize: vi.fn(async () => ({ data: { text: "Invoice Number 1042\\nPayment Received", words: [{ text: "Invoice", bbox: { x0: 64, y0: 80, x1: 120, y1: 98 }, confidence: 96 }, { text: "Number", bbox: { x0: 128, y0: 80, x1: 184, y1: 98 }, confidence: 96 }, { text: "1042", bbox: { x0: 192, y0: 80, x1: 228, y1: 98 }, confidence: 96 }, { text: "Payment", bbox: { x0: 64, y0: 130, x1: 128, y1: 148 }, confidence: 96 }, { text: "Received", bbox: { x0: 136, y0: 130, x1: 204, y1: 148 }, confidence: 96 }] } })),
+      terminate: vi.fn(async () => undefined),
+    };
+    vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => ({
+        width: 0,
+        height: 0,
+        getContext: vi.fn(() => ({})),
+      })),
+    });
+
+    try {
+      const result = await new PdfToWordProcessor().convert(
+        new File(["%PDF-1.7 fixture"], "mixed-page.pdf"),
+      );
+      const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
+      const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+      expect(result.ocrPages).toEqual([1]);
+      expect(xml).toContain("Invoice Number 1042");
+      expect(xml).toContain("Payment Received");
+      expect((xml.match(/Invoice Number 1042/g) ?? [])).toHaveLength(1);
+      expect(worker.recognize).toHaveBeenCalledOnce();
+      expect(worker.terminate).toHaveBeenCalledOnce();
+      expect(pdf.destroy).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("mixed scanned page OCR detection", () => {
+  it("uses OCR when a page has a large image and only sparse selectable text", () => {
+    expect(shouldUseOcrForPage([{ str: "Page 1", transform: [1, 0, 0, 12, 10, 10] }], true)).toBe(true);
+  });
+
+  it("uses OCR when a mixed scanned page contains an image operator", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({
+        items: [
+          { str: "Page 1", transform: [1, 0, 0, 12, 10, 740], fontName: "Arial", width: 40 },
+        ],
+      })),
+      render: vi.fn(() => ({ promise: Promise.resolve() })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [1] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+    const worker = {
+      recognize: vi.fn(async () => ({ data: { text: "Scanned JPEG content", words: [{ text: "Scanned", bbox: { x0: 48, y0: 80, x1: 105, y1: 98 }, confidence: 96 }, { text: "JPEG", bbox: { x0: 112, y0: 80, x1: 154, y1: 98 }, confidence: 96 }, { text: "content", bbox: { x0: 161, y0: 80, x1: 216, y1: 98 }, confidence: 96 }] } })),
+      terminate: vi.fn(async () => undefined),
+    };
+    vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => ({
+        width: 0,
+        height: 0,
+        getContext: vi.fn(() => ({})),
+      })),
+    });
+
+    try {
+      const result = await new PdfToWordProcessor().convert(
+        new File(["%PDF-1.7 fixture"], "jpeg-mixed-page.pdf"),
+      );
+      const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
+      const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+      expect(result.ocrPages).toEqual([1]);
+      expect(xml).toContain("Page 1");
+      expect(xml).toContain("Scanned JPEG content");
+      expect(worker.recognize).toHaveBeenCalledOnce();
+      expect(worker.terminate).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps selectable text when a page has no image content", () => {
+    expect(shouldUseOcrForPage([{ str: "A".repeat(100), transform: [1, 0, 0, 12, 10, 10] }], false)).toBe(false);
+  });
+
+  it("uses OCR when no selectable text exists", () => {
+    expect(shouldUseOcrForPage([], false)).toBe(true);
+  });
+});
+
+
+describe("PDF and OCR cleanup failure handling", () => {
+  it("destroys the PDF even if OCR worker termination rejects", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({ items: [] })),
+      render: vi.fn(() => ({ promise: Promise.resolve() })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+    const worker = {
+      recognize: vi.fn(async () => ({ data: { text: "Scanned text", words: [{ text: "Scanned", bbox: { x0: 48, y0: 80, x1: 105, y1: 98 }, confidence: 96 }, { text: "text", bbox: { x0: 112, y0: 80, x1: 149, y1: 98 }, confidence: 96 }] } })),
+      terminate: vi.fn(async () => { throw new Error("worker termination failed"); }),
+    };
+    vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => ({
+        width: 0,
+        height: 0,
+        getContext: vi.fn(() => ({})),
+      })),
+    });
+
+    try {
+      await expect(new PdfToWordProcessor().convert(
+        new File(["%PDF-1.7 fixture"], "cleanup.pdf"),
+      )).rejects.toThrow("worker termination failed");
+      expect(worker.terminate).toHaveBeenCalledOnce();
+      expect(pdf.destroy).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+
+describe("PDF image memory budget", () => {
+  it("rejects an image above the cumulative pixel budget before PNG encoding", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({
+        items: [{ str: "Readable text", transform: [1, 0, 0, 12, 40, 740], fontName: "Arial", width: 80 }],
+      })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [1], argsArray: [[]] })),
+      objs: { get: vi.fn() },
+      commonObjs: { get: vi.fn() },
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+    vi.mocked(extractPageImageResources).mockResolvedValueOnce([{
+      id: "oversized",
+      width: 3000,
+      height: 3000,
+      data: { width: 3000, height: 3000 },
+      source: "page",
+    }]);
+
+    const result = await new PdfToWordProcessor().convert(
+      new File(["%PDF-1.7 fixture"], "large-image.pdf"),
+      { enableOcr: false },
+    );
+
+    expect(encodePdfImageAsPng).not.toHaveBeenCalled();
+    expect(result.warnings.some((warning) => /decoded-image memory budget/.test(warning))).toBe(true);
+    expect(pdf.destroy).toHaveBeenCalledOnce();
+  });
+});

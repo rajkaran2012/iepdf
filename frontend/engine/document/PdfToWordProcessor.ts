@@ -1,4 +1,5 @@
-import { Document, HeadingLevel, ImageRun, Packer, Paragraph, TextRun } from "docx";
+import { Document, HeadingLevel, ImageRun, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from "docx";
+import { detectSimpleTextTable } from "./PdfTableLayout";
 import { encodePdfImageAsPng, extractPageImageResources } from "./PdfImageExtraction";
 import { groupOcrWordsIntoLines, type OcrWordBox } from "./PdfOcrLayout";
 
@@ -243,7 +244,7 @@ type PdfWordSection = {
     };
     column?: { count: number; space: number };
   };
-  children: Paragraph[];
+  children: (Paragraph | Table)[];
 };
 
 export function buildPdfWordDocument(title: string, sections: PdfWordSection[]) {
@@ -293,7 +294,7 @@ export class PdfToWordProcessor {
       for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
         const page = await pdf.getPage(pageNumber);
         const viewport = page.getViewport({ scale: 1 });
-        const pageChildren: Paragraph[] = [];
+        const pageChildren: (Paragraph | Table)[] = [];
         options.onProgress?.({
           phase: "reading",
           completed: pageNumber - 1,
@@ -395,7 +396,51 @@ export class PdfToWordProcessor {
               (b[0]?.transform?.[5] ?? 0) - (a[0]?.transform?.[5] ?? 0),
             );
 
+        const positionedFragments = pageLines.flatMap((line) =>
+          line
+            .filter((item) => Boolean(item.str?.trim()) && Number.isFinite(item.transform?.[4]) && Number.isFinite(item.transform?.[5]))
+            .map((item) => ({
+              text: item.str ?? "",
+              x: item.transform?.[4] ?? 0,
+              y: item.transform?.[5] ?? 0,
+              width: Math.max(0, item.width ?? 0),
+            })),
+        );
+        const detectedTable = detectSimpleTextTable(positionedFragments, viewport.width);
+        let tableInserted = false;
+        const tableCellTexts = new Set(
+          detectedTable?.rows.flat().map((cell) => cell.replace(/\\s+/g, "").toLocaleLowerCase()).filter(Boolean) ?? [],
+        );
+
         orderedLines.forEach((line, index) => {
+          const fragments = line.map((item) => (item.str ?? "").trim()).filter(Boolean);
+          const lineIsTableContent = Boolean(detectedTable) &&
+            fragments.length > 0 &&
+            fragments.every((fragment) => {
+              const normalized = fragment.replace(/\\s+/g, "").toLocaleLowerCase();
+              return [...tableCellTexts].some((cell) => cell === normalized || cell.includes(normalized) || normalized.includes(cell));
+            });
+
+          if (lineIsTableContent && detectedTable) {
+            if (!tableInserted) {
+              const rows = detectedTable.rows.map((row) =>
+                new TableRow({
+                  children: row.map((cell) =>
+                    new TableCell({
+                      children: [new Paragraph({ children: [new TextRun({ text: cell })] })],
+                    }),
+                  ),
+                }),
+              );
+              pageChildren.push(new Table({
+                width: { size: 100, type: WidthType.PERCENTAGE },
+                rows,
+              }));
+              tableInserted = true;
+            }
+            return;
+          }
+
           const paragraph = makeParagraph(line, 0, index);
           if (paragraph) pageChildren.push(paragraph);
         });
@@ -484,7 +529,7 @@ export class PdfToWordProcessor {
         ocrPages,
         warnings: [
           ...warnings,
-          "This conversion reconstructs editable text, basic headings, detected two-column text flow and supported embedded images. Images are currently placed after page text; grouped images, complex tables, headers, footers and exact page positioning may need manual correction.",
+          "This conversion reconstructs editable text, basic headings, conservatively detected simple tables, detected two-column text flow and supported embedded images. Images are currently placed after page text; complex tables, headers, footers and exact page positioning may need manual correction.",
         ],
       };
     } finally {

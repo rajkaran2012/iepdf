@@ -391,7 +391,6 @@ export class PdfToWordProcessor {
         const operatorList = await page.getOperatorList();
         const imageOperatorValues = {
           paintImageXObject: pdfjs.OPS.paintImageXObject,
-          paintJpegXObject: pdfjs.OPS.paintJpegXObject,
           paintInlineImageXObject: pdfjs.OPS.paintInlineImageXObject,
           paintInlineImageXObjectGroup: pdfjs.OPS.paintInlineImageXObjectGroup,
           paintImageXObjectRepeat: pdfjs.OPS.paintImageXObjectRepeat,

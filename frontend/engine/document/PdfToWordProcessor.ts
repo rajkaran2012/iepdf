@@ -372,10 +372,14 @@ export class PdfToWordProcessor {
                 ],
                 fontName: "OCR",
               }]);
-          } else {
+          } else if (textLength === 0) {
+            // A sparse but selectable page can be a cover, title page, or
+            // image-heavy layout with a small logo. A failed supplementary
+            // OCR pass must not label that page as having no recognizable
+            // text when PDF.js already extracted real text from it.
             warnings.push(`Page ${pageNumber} did not contain recognizable text.`);
           }
-        } else if (useOcr) {
+        } else if (useOcr && textLength === 0) {
           warnings.push(`Page ${pageNumber} contains scanned content; OCR was disabled, so some text may be missing.`);
         }
 

@@ -482,15 +482,21 @@ export class PdfToWordProcessor {
           paintInlineImageXObject: pdfjs.OPS.paintInlineImageXObject,
           paintInlineImageXObjectGroup: pdfjs.OPS.paintInlineImageXObjectGroup,
           paintImageXObjectRepeat: pdfjs.OPS.paintImageXObjectRepeat,
-          save: pdfjs.OPS.save,
-          restore: pdfjs.OPS.restore,
-          transform: pdfjs.OPS.transform,
         };
+        // Only actual image-paint operators indicate image content. Graphics
+        // state and transform operators are common on text-only PDFs and must
+        // not trigger a supplementary OCR pass by themselves.
         const imageOperators = new Set(
           Object.values(imageOperatorValues).filter(
             (operator): operator is number => typeof operator === "number",
           ),
         );
+        const imageExtractionOperators = {
+          ...imageOperatorValues,
+          save: pdfjs.OPS.save,
+          restore: pdfjs.OPS.restore,
+          transform: pdfjs.OPS.transform,
+        };
         const hasImageContent = operatorList.fnArray.some((operator) => imageOperators.has(operator));
         const imageCaches = page as unknown as {
           objs: { get(id: string, callback?: (value: unknown) => void, errorCallback?: (error: unknown) => void): unknown };
@@ -499,7 +505,7 @@ export class PdfToWordProcessor {
         const imageResources = await extractPageImageResources(
           operatorList,
           { objs: imageCaches.objs, commonObjs: imageCaches.commonObjs },
-          imageOperatorValues,
+          imageExtractionOperators,
         );
         const useOcr = shouldUseOcrForPage(items, hasImageContent);
 

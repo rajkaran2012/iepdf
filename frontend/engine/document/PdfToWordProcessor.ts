@@ -88,48 +88,47 @@ export function splitLineAtColumnGaps(line: TextItem[], pageWidth: number) {
 export function detectTwoColumnLayout(lines: TextItem[][], pageWidth: number) {
   if (!Number.isFinite(pageWidth) || pageWidth <= 0) return null;
 
-  // Use line geometry rather than individual word starts. A genuine
-  // two-column page must have substantial text blocks on both sides and
-  // overlapping vertical coverage; indented lists and table-like rows are
-  // not sufficient evidence.
-  const positioned = lines.map((line) => {
-    const items = line.filter((item) =>
-      Boolean(item.str?.trim()) &&
-      Number.isFinite(item.transform?.[4]) &&
-      Number.isFinite(item.transform?.[5]),
-    );
-    if (!items.length) return null;
-    const xs = items.map((item) => item.transform?.[4] as number);
-    const ys = items.map((item) => item.transform?.[5] as number);
-    return { minX: Math.min(...xs), maxX: Math.max(...xs), y: ys[0] };
-  }).filter((line): line is { minX: number; maxX: number; y: number } => line !== null);
+  // Split only on a real, wide horizontal gutter. Use the start of each
+  // resulting text block, not every word's x-coordinate, so ordinary
+  // paragraph widths and indents cannot manufacture a second column.
+  const blockStarts = lines.flatMap((line) =>
+    splitLineAtColumnGaps(line, pageWidth)
+      .map((block) => block[0]?.transform?.[4])
+      .filter((x): x is number => typeof x === "number" && Number.isFinite(x)),
+  ).filter((x) => x >= pageWidth * 0.15 && x <= pageWidth * 0.85).sort((a, b) => a - b);
 
-  if (positioned.length < 6) return null;
-  const candidates = positioned.flatMap((line) => [line.minX, line.maxX])
-    .filter((x) => x >= pageWidth * 0.18 && x <= pageWidth * 0.82)
-    .sort((a, b) => a - b);
+  if (blockStarts.length < 6) return null;
   let splitX = 0;
   let largestGap = 0;
-  for (let i = 1; i < candidates.length; i += 1) {
-    const gap = candidates[i] - candidates[i - 1];
+  let splitIndex = -1;
+  for (let i = 1; i < blockStarts.length; i += 1) {
+    const gap = blockStarts[i] - blockStarts[i - 1];
     if (gap > largestGap) {
       largestGap = gap;
-      splitX = (candidates[i] + candidates[i - 1]) / 2;
+      splitX = (blockStarts[i] + blockStarts[i - 1]) / 2;
+      splitIndex = i;
     }
   }
-  if (largestGap < Math.max(96, pageWidth * 0.18)) return null;
+  if (largestGap < Math.max(96, pageWidth * 0.18) || splitIndex < 3 || blockStarts.length - splitIndex < 3) {
+    return null;
+  }
 
-  const left = positioned.filter((line) => line.minX < splitX);
-  const right = positioned.filter((line) => line.maxX >= splitX);
-  if (left.length < 3 || right.length < 3) return null;
+  const leftStarts = blockStarts.slice(0, splitIndex);
+  const rightStarts = blockStarts.slice(splitIndex);
+  const leftMedian = leftStarts[Math.floor(leftStarts.length / 2)];
+  const rightMedian = rightStarts[Math.floor(rightStarts.length / 2)];
+  if (leftMedian >= pageWidth * 0.35 || rightMedian <= pageWidth * 0.45) return null;
 
-  const leftMinY = Math.min(...left.map((line) => line.y));
-  const leftMaxY = Math.max(...left.map((line) => line.y));
-  const rightMinY = Math.min(...right.map((line) => line.y));
-  const rightMaxY = Math.max(...right.map((line) => line.y));
-  const overlap = Math.max(0, Math.min(leftMaxY, rightMaxY) - Math.max(leftMinY, rightMinY));
-  const shorterSpan = Math.min(leftMaxY - leftMinY, rightMaxY - rightMinY);
-  if (shorterSpan <= 0 || overlap / shorterSpan < 0.5) return null;
+  // Both blocks must have independent vertical coverage; a short indented
+  // list or a few side labels should not switch the entire Word section to
+  // two-column flow.
+  const leftYs = lines.filter((line) => (line[0]?.transform?.[4] ?? Infinity) < splitX)
+    .map((line) => line[0]?.transform?.[5]).filter((y): y is number => typeof y === "number" && Number.isFinite(y));
+  const rightYs = lines.filter((line) => (line[0]?.transform?.[4] ?? -Infinity) >= splitX)
+    .map((line) => line[0]?.transform?.[5]).filter((y): y is number => typeof y === "number" && Number.isFinite(y));
+  if (leftYs.length < 3 || rightYs.length < 3) return null;
+  const span = (ys: number[]) => Math.max(...ys) - Math.min(...ys);
+  if (Math.min(span(leftYs), span(rightYs)) < pageWidth * 0.12) return null;
 
   return { columnCount: 2 as const, splitX };
 }

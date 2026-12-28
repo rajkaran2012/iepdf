@@ -19,7 +19,7 @@ vi.mock("./PdfImageExtraction", () => ({
 
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
-import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, inferParagraphSpacingBeforeTwips, inferPdfLineAlignment, inferPdfPageMargins, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
+import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, inferParagraphSpacingBeforeTwips, inferPdfLineIndentTwips, inferPdfLineAlignment, inferPdfPageMargins, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -187,6 +187,33 @@ describe("PDF page margin reconstruction", () => {
     });
     expect(inferPdfPageMargins([{ str: "x", transform: [1, 0, 0, 12, 10, 10] }], 0))
       .toEqual({ top: 360, right: 360, bottom: 360, left: 360 });
+  });
+});
+
+describe("PDF horizontal indentation reconstruction", () => {
+  it("preserves a line's offset from the inferred left page margin", () => {
+    expect(inferPdfLineIndentTwips([
+      { str: "Indented", transform: [1, 0, 0, 12, 54, 700], width: 50 },
+    ], 612, 720)).toBe(360);
+  });
+
+  it("does not add indentation to centered or right-aligned lines", () => {
+    expect(inferPdfLineIndentTwips([
+      { str: "Centered heading", transform: [1, 0, 0, 12, 200, 700], width: 210 },
+    ], 612, 720)).toBe(0);
+  });
+
+  it("returns safe zero indentation for invalid coordinates and page geometry", () => {
+    expect(inferPdfLineIndentTwips([{ str: "No x coordinate" }], 612, 720)).toBe(0);
+    expect(inferPdfLineIndentTwips([
+      { str: "Invalid page", transform: [1, 0, 0, 12, 54, 700] },
+    ], Number.NaN, 720)).toBe(0);
+  });
+
+  it("caps extreme indentation to half the page width", () => {
+    expect(inferPdfLineIndentTwips([
+      { str: "Far away", transform: [1, 0, 0, 12, 1000, 700] },
+    ], 612, 720)).toBe(6120);
   });
 });
 

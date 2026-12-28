@@ -598,7 +598,15 @@ def get_current_account(
     policy = PAID_POLICY if account.plan_id == "paid" else FREE_POLICY
     tools: dict[str, dict[str, int]] = {}
 
-    for tool_id in ("merge", "split", "compress", "pdf-to-jpg", "jpg-to-pdf"):
+    for tool_id in (
+        "merge",
+        "split",
+        "compress",
+        "pdf-to-jpg",
+        "jpg-to-pdf",
+        "pdf-to-word",
+        "word-to-pdf",
+    ):
         limit = get_tool_limit(
             policy,
             tool_id,  # type: ignore[arg-type]

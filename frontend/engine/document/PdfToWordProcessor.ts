@@ -128,7 +128,7 @@ export function detectTwoColumnLayout(lines: TextItem[][], pageWidth: number) {
     .map((line) => line[0]?.transform?.[5]).filter((y): y is number => typeof y === "number" && Number.isFinite(y));
   if (leftYs.length < 3 || rightYs.length < 3) return null;
   const span = (ys: number[]) => Math.max(...ys) - Math.min(...ys);
-  if (Math.min(span(leftYs), span(rightYs)) < pageWidth * 0.12) return null;
+  if (Math.min(span(leftYs), span(rightYs)) < Math.max(36, pageWidth * 0.06)) return null;
 
   return { columnCount: 2 as const, splitX };
 }

@@ -154,6 +154,30 @@ describe("extractPageImageResources", () => {
     expect(commonObjs.get).not.toHaveBeenCalled();
   });
 
+  it("retrieves JPEG XObject resources and preserves their page placement", async () => {
+    const image = { width: 241, height: 105, kind: 2, data: new Uint8Array(241 * 105 * 3) };
+    const objs = cache({ img_jpeg: image });
+    const result = await extractPageImageResources(
+      {
+        fnArray: [17, 11],
+        argsArray: [
+          [120, 0, 0, 52, 72, 770],
+          ["img_jpeg", 241, 105],
+        ],
+      },
+      { objs, commonObjs: cache() },
+      operators,
+    );
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      id: "img_jpeg",
+      width: 241,
+      height: 105,
+      placements: [{ x: 72, y: 770, width: 120, height: 52 }],
+    });
+  });
+
   it("retrieves g_-prefixed shared resources from commonObjs", async () => {
     const image = { width: 32, height: 24, data: new Uint8Array(8) };
     const objs = cache();

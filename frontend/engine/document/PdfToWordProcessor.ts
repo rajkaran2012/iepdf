@@ -225,7 +225,11 @@ function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number, p
   return new Paragraph({
     heading,
     alignment: centered ? AlignmentType.CENTER : rightAligned ? AlignmentType.RIGHT : AlignmentType.LEFT,
-    indent: { left: Math.max(0, Math.round(firstX * 20) - marginLeftTwips) },
+    // Centered/right-aligned blocks are positioned by Word's alignment model;
+    // applying their PDF x-coordinate as a left indent would push them off-page.
+    indent: centered || rightAligned
+      ? { left: 0 }
+      : { left: Math.max(0, Math.round(firstX * 20) - marginLeftTwips) },
     spacing: { after: 80 },
     children,
     ...(pageIndex > 0 && lineIndex === 0 ? { pageBreakBefore: true } : {}),

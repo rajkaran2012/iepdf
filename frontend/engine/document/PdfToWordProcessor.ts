@@ -222,6 +222,22 @@ export function needsSpaceBetweenTextItems(previous: TextItem, current: TextItem
  * do not accumulate artificial gaps. A cap protects against stray PDF text
  * positioned far away from the surrounding body copy.
  */
+/**
+ * Reconstruct a line's horizontal offset relative to the inferred page margin.
+ * Centered and right-aligned lines use Word alignment instead of positional
+ * indentation. Clamp extreme coordinates so malformed PDF geometry cannot
+ * push editable text outside the page.
+ */
+export function inferPdfLineIndentTwips(line: TextItem[], pageWidth: number, marginLeftTwips: number) {
+  if (!line.length || !Number.isFinite(pageWidth) || pageWidth <= 0) return 0;
+  const alignment = inferPdfLineAlignment(line, pageWidth);
+  if (alignment !== "left") return 0;
+  const x = line[0]?.transform?.[4];
+  if (!Number.isFinite(x)) return 0;
+  const rawIndent = Math.round((x as number) * 20) - marginLeftTwips;
+  return Math.max(0, Math.min(Math.round(pageWidth * 10), rawIndent));
+}
+
 export function inferParagraphSpacingBeforeTwips(previous: TextItem[], current: TextItem[]) {
   const previousY = previous[0]?.transform?.[5];
   const currentY = current[0]?.transform?.[5];
@@ -297,15 +313,13 @@ function makeParagraph(
     return runs;
   });
   const alignment = inferPdfLineAlignment(line, pageWidth);
-  const firstX = line[0]?.transform?.[4] ?? 36;
+  const lineIndentTwips = inferPdfLineIndentTwips(line, pageWidth, marginLeftTwips);
   return new Paragraph({
     heading,
     alignment: alignment === "center" ? AlignmentType.CENTER : alignment === "right" ? AlignmentType.RIGHT : AlignmentType.LEFT,
     // Centered/right-aligned blocks are positioned by Word's alignment model;
     // applying their PDF x-coordinate as a left indent would push them off-page.
-    indent: alignment !== "left"
-      ? { left: 0 }
-      : { left: Math.max(0, Math.round(firstX * 20) - marginLeftTwips) },
+    indent: { left: lineIndentTwips },
     spacing: { before: spacingBeforeTwips, after: 0 },
     children,
     ...(pageIndex > 0 && lineIndex === 0 ? { pageBreakBefore: true } : {}),

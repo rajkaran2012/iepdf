@@ -217,6 +217,25 @@ export function needsSpaceBetweenTextItems(previous: TextItem, current: TextItem
 }
 
 /**
+ * Converts excess baseline distance into Word paragraph spacing. The normal
+ * line-height allowance is subtracted first, so ordinary single-spaced lines
+ * do not accumulate artificial gaps. A cap protects against stray PDF text
+ * positioned far away from the surrounding body copy.
+ */
+export function inferParagraphSpacingBeforeTwips(previous: TextItem[], current: TextItem[]) {
+  const previousY = previous[0]?.transform?.[5];
+  const currentY = current[0]?.transform?.[5];
+  if (!Number.isFinite(previousY) || !Number.isFinite(currentY)) return 0;
+
+  const previousSize = Math.abs(previous[0]?.transform?.[3] ?? 11);
+  const currentSize = Math.abs(current[0]?.transform?.[3] ?? 11);
+  const expectedLineHeight = Math.max(previousSize, currentSize, 1) * 1.2;
+  const baselineDistance = Math.abs((previousY as number) - (currentY as number));
+  const extraGapPoints = Math.max(0, baselineDistance - expectedLineHeight);
+  return Math.min(2880, Math.round(extraGapPoints * 20));
+}
+
+/**
  * Infer alignment only for short, geometrically centred/right-edge text blocks.
  * Full-width body lines often have a centred bounding-box midpoint even when
  * they are ordinary left-aligned prose (especially in justified PDFs).
@@ -243,6 +262,7 @@ function makeParagraph(
   pageWidth: number,
   marginLeftTwips: number,
   styles: PdfTextStyles,
+  spacingBeforeTwips = 0,
 ) {
   const text = line.reduce((result, item, index) => {
     const value = item.str ?? "";
@@ -286,7 +306,7 @@ function makeParagraph(
     indent: alignment !== "left"
       ? { left: 0 }
       : { left: Math.max(0, Math.round(firstX * 20) - marginLeftTwips) },
-    spacing: { after: 0 },
+    spacing: { before: spacingBeforeTwips, after: 0 },
     children,
     ...(pageIndex > 0 && lineIndex === 0 ? { pageBreakBefore: true } : {}),
   });
@@ -534,7 +554,12 @@ export class PdfToWordProcessor {
         // loss and reordering. Until vector-grid/table-structure evidence is
         // available, preserve every extracted line as editable paragraph text.
         orderedLines.forEach((line, index) => {
-          const paragraph = makeParagraph(line, 0, index, viewport.width, pageMargins.left, textStyles);
+          const spacingBefore = index > 0
+            ? inferParagraphSpacingBeforeTwips(orderedLines[index - 1], line)
+            : 0;
+          const paragraph = makeParagraph(
+            line, 0, index, viewport.width, pageMargins.left, textStyles, spacingBefore,
+          );
           if (paragraph) pageChildren.push(paragraph);
         });
 

@@ -304,6 +304,7 @@ export class PdfToWordProcessor {
 
         const content = await page.getTextContent();
         const items = content.items as TextItem[];
+        const textLength = items.reduce((total, item) => total + (item.str?.trim().length ?? 0), 0);
         const lines = groupTextIntoLines(items);
         const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
         const operatorList = await page.getOperatorList();

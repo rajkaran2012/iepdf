@@ -436,10 +436,10 @@ export class PdfToWordProcessor {
         });
 
         for (const resource of imageResources) {
-          // Optimized atlases and repeated-image groups need crop/placement reconstruction.
-          // Do not embed an entire atlas as though it were one visible page image.
-          if (resource.source === "inline-group" || resource.source === "repeat") {
-            warnings.push(`Page ${pageNumber} contains grouped or repeated images whose exact placement could not yet be reconstructed.`);
+          // Inline image groups are cropped atlas draws. Their crop rectangles
+          // must be reconstructed before they can be safely embedded.
+          if (resource.source === "inline-group") {
+            warnings.push(`Page ${pageNumber} contains cropped image-atlas content whose exact crop could not yet be reconstructed.`);
             continue;
           }
           const imagePixels = resource.width * resource.height;
@@ -461,21 +461,46 @@ export class PdfToWordProcessor {
               warnings.push("Some PDF images were omitted because the 24 MiB embedded-image budget was reached.");
               break;
             }
-            const maxWidth = 624;
-            const maxHeight = 864;
-            const scale = Math.min(1, maxWidth / encoded.width, maxHeight / encoded.height);
-            pageChildren.push(new Paragraph({
-              spacing: { before: 120, after: 120 },
-              children: [new ImageRun({
-                data: encoded.data,
-                type: "png",
-                transformation: {
-                  width: Math.max(1, Math.round(encoded.width * scale)),
-                  height: Math.max(1, Math.round(encoded.height * scale)),
-                },
-                altText: { name: "Extracted PDF image" },
-              })],
-            }));
+
+            const placements = resource.placements?.length
+              ? resource.placements
+              : [{ x: 0, y: 0, width: viewport.width, height: viewport.height }];
+            for (const placement of placements) {
+              const widthPoints = Math.abs(placement.width);
+              const heightPoints = Math.abs(placement.height);
+              if (
+                !Number.isFinite(placement.x) || !Number.isFinite(placement.y) ||
+                !Number.isFinite(widthPoints) || !Number.isFinite(heightPoints) ||
+                widthPoints < 0.5 || heightPoints < 0.5
+              ) {
+                warnings.push(`Page ${pageNumber} contains an image with invalid placement coordinates.`);
+                continue;
+              }
+
+              // PDF coordinates use a bottom-left origin; Word page offsets
+              // use a top-left origin. DOCX floating offsets are EMUs.
+              const leftEmu = Math.round(placement.x * 12700);
+              const topEmu = Math.round((viewport.height - placement.y - heightPoints) * 12700);
+              const widthPx = Math.max(1, Math.round(widthPoints * 96 / 72));
+              const heightPx = Math.max(1, Math.round(heightPoints * 96 / 72));
+
+              pageChildren.push(new Paragraph({
+                children: [new ImageRun({
+                  data: encoded.data,
+                  type: "png",
+                  transformation: { width: widthPx, height: heightPx },
+                  floating: {
+                    horizontalPosition: { relative: "page", offset: leftEmu },
+                    verticalPosition: { relative: "page", offset: topEmu },
+                    allowOverlap: true,
+                    behindDocument: false,
+                    lockAnchor: true,
+                    layoutInCell: true,
+                  },
+                  altText: { name: "Extracted PDF image" },
+                })],
+              }));
+            }
             embeddedImageBytes += encoded.data.byteLength;
             embeddedImagePixels += imagePixels;
           } catch {
@@ -519,7 +544,7 @@ export class PdfToWordProcessor {
         ocrPages,
         warnings: [
           ...warnings,
-          "This conversion reconstructs editable text, basic headings, conservatively detected simple tables, detected two-column text flow and supported embedded images. Images are currently placed after page text; complex tables, headers, footers and exact page positioning may need manual correction.",
+          "This conversion reconstructs editable text and places supported embedded images at their extracted page coordinates. Cropped image atlases, complex tables, headers, footers, rotated or skewed images and exact typography may still need manual correction.",
         ],
       };
     } finally {

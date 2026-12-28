@@ -19,7 +19,7 @@ vi.mock("./PdfImageExtraction", () => ({
 
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
-import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, inferPdfPageMargins, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
+import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, inferPdfLineAlignment, inferPdfPageMargins, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -128,6 +128,31 @@ describe("PDF page-level column layout detection", () => {
     ];
     expect(detectTwoColumnLayout(lines, 0)).toBeNull();
     expect(detectTwoColumnLayout(lines, Number.NaN)).toBeNull();
+  });
+});
+
+describe("PDF line alignment inference", () => {
+  it("keeps wide body lines left-aligned even when their midpoint is near page centre", () => {
+    expect(inferPdfLineAlignment([
+      { str: "A long body line", transform: [1, 0, 0, 12, 35, 700], width: 525 },
+    ], 595)).toBe("left");
+  });
+
+  it("recognizes a short centred heading", () => {
+    expect(inferPdfLineAlignment([
+      { str: "Guidelines on Clubbing of Open Positions", transform: [1, 0, 0, 12, 190, 700], width: 215 },
+    ], 595)).toBe("center");
+  });
+
+  it("recognizes a short right-edge signature line", () => {
+    expect(inferPdfLineAlignment([
+      { str: "August 23, 2017", transform: [1, 0, 0, 12, 470, 700], width: 100 },
+    ], 595)).toBe("right");
+  });
+
+  it("defaults to left alignment for invalid geometry", () => {
+    expect(inferPdfLineAlignment([], 595)).toBe("left");
+    expect(inferPdfLineAlignment([{ str: "text", width: 20 }], 0)).toBe("left");
   });
 });
 

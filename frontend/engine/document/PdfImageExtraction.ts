@@ -168,7 +168,9 @@ export async function extractPageImageResources(
       continue;
     }
     if (operator === operators.transform) {
-      const matrix = readMatrix(args[0]);
+      // PDF.js stores transform operands directly in argsArray as six
+      // numbers ([a, b, c, d, e, f]); tolerate a nested matrix as well.
+      const matrix = readMatrix(args.length === 1 ? args[0] : args);
       if (matrix) ctm = multiplyPdfMatrices(ctm, matrix);
       continue;
     }

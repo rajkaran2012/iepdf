@@ -173,6 +173,26 @@ describe("extractPageImageResources", () => {
     expect(objs.get).not.toHaveBeenCalled();
   });
 
+  it("applies PDF.js transform operands supplied as six direct arguments", async () => {
+    const image = { width: 241, height: 105, kind: 2, data: new Uint8Array(241 * 105 * 3) };
+    const objs = cache({ img_logo: image });
+    const result = await extractPageImageResources(
+      {
+        fnArray: [17, 10],
+        argsArray: [
+          [120, 0, 0, 52, 72, 770],
+          ["img_logo", 241, 105],
+        ],
+      },
+      { objs, commonObjs: cache() },
+      operators,
+    );
+
+    expect(result[0].placements).toEqual([
+      { x: 72, y: 770, width: 120, height: 52, transform: [120, 0, 0, 52, 72, 770] },
+    ]);
+  });
+
   it("deduplicates image bytes while retaining every painted placement", async () => {
     const image = { width: 10, height: 10, data: new Uint8Array(4) };
     const objs = cache({ img_repeat: image });

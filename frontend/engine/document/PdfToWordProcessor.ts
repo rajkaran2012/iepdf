@@ -335,6 +335,9 @@ export class PdfToWordProcessor {
           paintInlineImageXObject: pdfjs.OPS.paintInlineImageXObject,
           paintInlineImageXObjectGroup: pdfjs.OPS.paintInlineImageXObjectGroup,
           paintImageXObjectRepeat: pdfjs.OPS.paintImageXObjectRepeat,
+          save: pdfjs.OPS.save,
+          restore: pdfjs.OPS.restore,
+          transform: pdfjs.OPS.transform,
         };
         const imageOperators = new Set(
           Object.values(imageOperatorValues).filter(

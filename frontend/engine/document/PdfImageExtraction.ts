@@ -253,7 +253,7 @@ export async function extractPageImageResources(
     const width = args[1];
     const height = args[2];
     if (typeof id !== "string" || !id || !validDimensions(width, height)) continue;
-    const resource = await loadResource(id, width, height);
+    const resource = await loadResource(id, width, height as number);
     if (resource) addPlacement(resource, placementFromMatrix(ctm));
   }
   return resources;

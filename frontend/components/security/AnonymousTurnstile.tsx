@@ -78,7 +78,11 @@ export default function AnonymousTurnstile() {
             onWidgetLoad={() => widgetRef.current?.execute()}
             onSuccess={(token) => finish(undefined, token)}
             onExpire={() => finish(new Error("Security check expired. Please try again."))}
-            onError={() => finish(new Error("Security check failed. Please try again."))}
+            onError={(errorCode) => {
+              console.error("[iePDF] Turnstile widget error:", errorCode);
+              const detail = errorCode ? ` (${errorCode})` : "";
+              finish(new Error(`Security check failed${detail}. Please try again.`));
+            }}
           />
         </div>
         <button

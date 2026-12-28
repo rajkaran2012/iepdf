@@ -32,7 +32,50 @@ export type PdfImageOperators = {
   paintInlineImageXObject?: number;
   paintInlineImageXObjectGroup?: number;
   paintImageXObjectRepeat?: number;
+  save?: number;
+  restore?: number;
+  transform?: number;
 };
+
+type PdfMatrix = [number, number, number, number, number, number];
+
+function multiplyPdfMatrices(left: PdfMatrix, right: PdfMatrix): PdfMatrix {
+  const [a, b, c, d, e, f] = left;
+  const [g, h, i, j, k, l] = right;
+  return [
+    a * g + c * h,
+    b * g + d * h,
+    a * i + c * j,
+    b * i + d * j,
+    a * k + c * l + e,
+    b * k + d * l + f,
+  ];
+}
+
+function readMatrix(value: unknown): PdfMatrix | null {
+  if (!Array.isArray(value) || value.length !== 6 ||
+      !value.every((entry) => typeof entry === "number" && Number.isFinite(entry))) {
+    return null;
+  }
+  return value as PdfMatrix;
+}
+
+function placementFromMatrix(matrix: PdfMatrix) {
+  const [a, b, c, d, e, f] = matrix;
+  const corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => ({
+    x: a * x + c * y + e,
+    y: b * x + d * y + f,
+  }));
+  const xs = corners.map((point) => point.x);
+  const ys = corners.map((point) => point.y);
+  return {
+    x: Math.min(...xs),
+    y: Math.min(...ys),
+    width: Math.max(...xs) - Math.min(...xs),
+    height: Math.max(...ys) - Math.min(...ys),
+    transform: [...matrix],
+  };
+}
 
 function validDimensions(width: unknown, height: unknown): width is number {
   return (
@@ -73,13 +116,62 @@ export async function extractPageImageResources(
   operators: PdfImageOperators,
 ): Promise<PdfImageResource[]> {
   const resources: PdfImageResource[] = [];
-  const seen = new Set<string>();
+  const resourcesById = new Map<string, PdfImageResource>();
   const argsArray = Array.isArray(operatorList.argsArray) ? operatorList.argsArray : [];
   const count = Math.min(operatorList.fnArray.length, argsArray.length);
+  let ctm: PdfMatrix = [1, 0, 0, 1, 0, 0];
+  const stateStack: PdfMatrix[] = [];
+
+  const addPlacement = (resource: PdfImageResource, placement: NonNullable<PdfImageResource["placements"]>[number]) => {
+    resource.placements ??= [];
+    resource.placements.push(placement);
+  };
+
+  const loadResource = async (id: string, width: number, height: number) => {
+    const existing = resourcesById.get(id);
+    if (existing) return existing;
+    const shared = id.startsWith("g_");
+    let data: unknown;
+    try {
+      data = await readPdfObject(shared ? caches.commonObjs : caches.objs, id);
+    } catch {
+      return null;
+    }
+    if (!data || typeof data !== "object") return null;
+    const image = data as { width?: unknown; height?: unknown };
+    if (!validDimensions(image.width, image.height)) return null;
+    const resource: PdfImageResource = {
+      id,
+      width: validDimensions(width, height) ? width : image.width,
+      height: validDimensions(width, height) ? height : image.height as number,
+      data,
+      source: shared ? "shared" : "page",
+      placements: [],
+    };
+    resourcesById.set(id, resource);
+    resources.push(resource);
+    return resource;
+  };
 
   for (let index = 0; index < count; index += 1) {
     const operator = operatorList.fnArray[index];
     const args = operatorList.argsArray[index] ?? [];
+
+    // PDF.js executes these operations using CanvasRenderingContext2D semantics:
+    // transform() post-multiplies the current CTM, while save/restore snapshot it.
+    if (operator === operators.save) {
+      stateStack.push([...ctm] as PdfMatrix);
+      continue;
+    }
+    if (operator === operators.restore) {
+      if (stateStack.length) ctm = stateStack.pop()!;
+      continue;
+    }
+    if (operator === operators.transform) {
+      const matrix = readMatrix(args[0]);
+      if (matrix) ctm = multiplyPdfMatrices(ctm, matrix);
+      continue;
+    }
 
     if (operator === operators.paintInlineImageXObjectGroup) {
       const image = args[0] as { width?: unknown; height?: unknown } | undefined;
@@ -87,25 +179,21 @@ export async function extractPageImageResources(
       if (!image || !validDimensions(image.width, image.height) || !Array.isArray(map)) continue;
       const placements = map.flatMap((entry) => {
         if (!entry || typeof entry !== "object") return [];
-        const item = entry as {
-          x?: unknown; y?: unknown; w?: unknown; h?: unknown; transform?: unknown;
-        };
-        const transform = Array.isArray(item.transform) ? item.transform : undefined;
+        const item = entry as { x?: unknown; y?: unknown; w?: unknown; h?: unknown; transform?: unknown };
+        const transform = readMatrix(item.transform);
         if (
           ![item.x, item.y, item.w, item.h].every((value) =>
             typeof value === "number" && Number.isFinite(value),
           ) ||
-          !validDimensions(item.w, item.h) ||
-          (transform && (transform.length !== 6 || !transform.every(
-            (value) => typeof value === "number" && Number.isFinite(value),
-          )))
+          !validDimensions(item.w, item.h) || !transform
         ) return [];
+        const combined = multiplyPdfMatrices(ctm, transform);
         return [{
           x: item.x as number,
           y: item.y as number,
-          width: item.w,
+          width: item.w as number,
           height: item.h as number,
-          ...(transform ? { transform: transform as number[] } : {}),
+          transform: combined,
         }];
       });
       if (placements.length) {
@@ -127,45 +215,22 @@ export async function extractPageImageResources(
       const scaleY = args[2];
       const positions = args[3];
       if (
-        typeof id !== "string" || !id || seen.has(id) ||
+        typeof id !== "string" || !id ||
         typeof scaleX !== "number" || !Number.isFinite(scaleX) ||
         typeof scaleY !== "number" || !Number.isFinite(scaleY) ||
         !(positions instanceof Float32Array) || positions.length < 2 ||
         positions.length % 2 !== 0
       ) continue;
-      seen.add(id);
-      const shared = id.startsWith("g_");
-      let data: unknown;
-      try {
-        data = await readPdfObject(shared ? caches.commonObjs : caches.objs, id);
-      } catch {
-        continue;
-      }
-      if (!data || typeof data !== "object") continue;
-      const image = data as { width?: unknown; height?: unknown };
-      if (!validDimensions(image.width, image.height)) continue;
-      const placements = [];
+      const resource = await loadResource(id, 0, 0);
+      if (!resource) continue;
       for (let position = 0; position < positions.length; position += 2) {
         const x = positions[position];
         const y = positions[position + 1];
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-        placements.push({
-          x,
-          y,
-          width: image.width * Math.abs(scaleX),
-          height: (image.height as number) * Math.abs(scaleY),
-        });
+        const repeatMatrix: PdfMatrix = [scaleX, 0, 0, scaleY, x, y];
+        addPlacement(resource, placementFromMatrix(multiplyPdfMatrices(ctm, repeatMatrix)));
       }
-      if (placements.length) {
-        resources.push({
-          id,
-          width: image.width,
-          height: image.height as number,
-          data,
-          source: "repeat",
-          placements,
-        });
-      }
+      resource.source = "repeat";
       continue;
     }
 
@@ -178,43 +243,19 @@ export async function extractPageImageResources(
         height: image.height as number,
         data: image,
         source: "inline",
+        placements: [placementFromMatrix(ctm)],
       });
       continue;
     }
 
-    if (
-      operator !== operators.paintImageXObject &&
-      operator !== operators.paintJpegXObject
-    ) {
-      continue;
-    }
-
+    if (operator !== operators.paintImageXObject && operator !== operators.paintJpegXObject) continue;
     const id = args[0];
-    if (typeof id !== "string" || !id || seen.has(id)) continue;
     const width = args[1];
     const height = args[2];
-    if (!validDimensions(width, height)) continue;
-    seen.add(id);
-
-    const shared = id.startsWith("g_");
-    let data: unknown;
-    try {
-      data = await readPdfObject(shared ? caches.commonObjs : caches.objs, id);
-    } catch {
-      // A missing image must not prevent extraction of the PDF's readable text.
-      continue;
-    }
-    if (!data || typeof data !== "object") continue;
-
-    resources.push({
-      id,
-      width,
-      height: height as number,
-      data,
-      source: shared ? "shared" : "page",
-    });
+    if (typeof id !== "string" || !id || !validDimensions(width, height)) continue;
+    const resource = await loadResource(id, width, height);
+    if (resource) addPlacement(resource, placementFromMatrix(ctm));
   }
-
   return resources;
 }
 

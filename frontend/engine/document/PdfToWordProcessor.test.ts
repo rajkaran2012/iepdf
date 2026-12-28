@@ -19,7 +19,7 @@ vi.mock("./PdfImageExtraction", () => ({
 
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
-import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, inferPdfLineAlignment, inferPdfPageMargins, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
+import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, inferParagraphSpacingBeforeTwips, inferPdfLineAlignment, inferPdfPageMargins, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -187,6 +187,35 @@ describe("PDF page margin reconstruction", () => {
     });
     expect(inferPdfPageMargins([{ str: "x", transform: [1, 0, 0, 12, 10, 10] }], 0))
       .toEqual({ top: 360, right: 360, bottom: 360, left: 360 });
+  });
+});
+
+describe("PDF vertical paragraph spacing reconstruction", () => {
+  const line = (text: string, y?: number, size = 10) => ({
+    str: text,
+    ...(y === undefined ? {} : { transform: [1, 0, 0, size, 40, y] }),
+  });
+
+  it("does not add paragraph spacing for normal single-spaced baselines", () => {
+    expect(inferParagraphSpacingBeforeTwips([line("First", 700)], [line("Second", 688)]))
+      .toBe(0);
+  });
+
+  it("preserves additional vertical space between paragraphs", () => {
+    expect(inferParagraphSpacingBeforeTwips([line("First", 700)], [line("Second", 660)]))
+      .toBe(560);
+  });
+
+  it("returns zero when either line has no usable baseline coordinate", () => {
+    expect(inferParagraphSpacingBeforeTwips([line("First")], [line("Second", 660)]))
+      .toBe(0);
+    expect(inferParagraphSpacingBeforeTwips([line("First", 700)], [line("Second")]))
+      .toBe(0);
+  });
+
+  it("caps extreme gaps to avoid oversized blank regions", () => {
+    expect(inferParagraphSpacingBeforeTwips([line("First", 700)], [line("Second", 100)]))
+      .toBe(2880);
   });
 });
 

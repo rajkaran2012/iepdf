@@ -208,6 +208,26 @@ export function needsSpaceBetweenTextItems(previous: TextItem, current: TextItem
   return nextStart - previousEnd > Math.max(1, fontSize * 0.15) && !",.;:!?%)]}".includes(value[0] ?? "");
 }
 
+/**
+ * Infer alignment only for short, geometrically centred/right-edge text blocks.
+ * Full-width body lines often have a centred bounding-box midpoint even when
+ * they are ordinary left-aligned prose (especially in justified PDFs).
+ */
+export function inferPdfLineAlignment(line: TextItem[], pageWidth: number): "left" | "center" | "right" {
+  if (!Number.isFinite(pageWidth) || pageWidth <= 0 || line.length === 0) return "left";
+  const firstX = line[0]?.transform?.[4];
+  const lineWidth = line.reduce((total, item) => total + Math.max(0, item.width ?? 0), 0);
+  if (!Number.isFinite(firstX) || lineWidth <= 0) return "left";
+  const right = (firstX as number) + lineWidth;
+  const center = (firstX as number) + lineWidth / 2;
+  // Body text commonly spans most of the printable width; alignment should
+  // not be inferred from its midpoint or right edge alone.
+  if (lineWidth > pageWidth * 0.72) return "left";
+  if (Math.abs(center - pageWidth / 2) <= pageWidth * 0.035) return "center";
+  if (Math.abs(right - pageWidth) <= pageWidth * 0.025) return "right";
+  return "left";
+}
+
 function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number, pageWidth: number, marginLeftTwips: number) {
   const text = line.reduce((result, item, index) => {
     const value = item.str ?? "";
@@ -234,17 +254,14 @@ function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number, p
     }));
     return runs;
   });
+  const alignment = inferPdfLineAlignment(line, pageWidth);
   const firstX = line[0]?.transform?.[4] ?? 36;
-  const lineWidth = line.reduce((total, item) => total + Math.max(0, item.width ?? 0), 0);
-  const lineCenter = firstX + lineWidth / 2;
-  const centered = Math.abs(lineCenter - pageWidth / 2) <= pageWidth * 0.045;
-  const rightAligned = !centered && Math.abs((firstX + lineWidth) - pageWidth) <= pageWidth * 0.035;
   return new Paragraph({
     heading,
-    alignment: centered ? AlignmentType.CENTER : rightAligned ? AlignmentType.RIGHT : AlignmentType.LEFT,
+    alignment: alignment === "center" ? AlignmentType.CENTER : alignment === "right" ? AlignmentType.RIGHT : AlignmentType.LEFT,
     // Centered/right-aligned blocks are positioned by Word's alignment model;
     // applying their PDF x-coordinate as a left indent would push them off-page.
-    indent: centered || rightAligned
+    indent: alignment !== "left"
       ? { left: 0 }
       : { left: Math.max(0, Math.round(firstX * 20) - marginLeftTwips) },
     spacing: { after: 0 },

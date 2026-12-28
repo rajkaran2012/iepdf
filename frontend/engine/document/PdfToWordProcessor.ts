@@ -145,6 +145,133 @@ export function detectTwoColumnLayout(lines: TextItem[][], pageWidth: number) {
 
   return { columnCount: 2 as const, splitX };
 }
+export function shouldUseOcrForPage(items: TextItem[], hasImageContent: boolean) {
+  const textLength = items.reduce((total, item) => total + (item.str?.trim().length ?? 0), 0);
+  // A page with a large scanned image and only a few selectable characters is
+  // usually a mixed scan; OCR the rendered page to avoid silently losing it.
+  return textLength === 0 || (hasImageContent && textLength < 80);
+}
+
+/**
+ * Infer horizontal page margins from positioned text instead of assuming
+ * every PDF uses the same 36pt inset. Percentile bounds reduce the influence
+ * of isolated page numbers, signatures, and unusually indented list items.
+ */
+export function inferPdfPageMargins(items: TextItem[], pageWidth: number, pageHeight?: number) {
+  const bounds = items.flatMap((item) => {
+    const x = item.transform?.[4];
+    const y = item.transform?.[5];
+    const width = item.width;
+    if (!item.str?.trim() || !Number.isFinite(x) || !Number.isFinite(width) || (width ?? 0) <= 0) return [];
+    return [{
+      left: Math.max(0, x as number),
+      right: Math.min(pageWidth, (x as number) + (width as number)),
+      y: Number.isFinite(y) ? y as number : null,
+    }];
+  }).filter((item) => item.right > item.left);
+
+  if (!Number.isFinite(pageWidth) || pageWidth <= 0 || bounds.length < 2) {
+    return { top: 360, right: 360, bottom: 360, left: 360 };
+  }
+
+  const lefts = bounds.map((item) => item.left).sort((a, b) => a - b);
+  const rights = bounds.map((item) => item.right).sort((a, b) => a - b);
+  const percentile = (values: number[], fraction: number) =>
+    values[Math.min(values.length - 1, Math.floor((values.length - 1) * fraction))];
+  const leftPoints = percentile(lefts, 0.05);
+  const rightPoints = pageWidth - percentile(rights, 0.95);
+  const toTwips = (points: number, maximum = 1440) =>
+    Math.max(120, Math.min(maximum, Math.round(points * 20)));
+  const horizontal = {
+    left: toTwips(leftPoints),
+    right: toTwips(rightPoints),
+  };
+
+  // PDF.js text transforms use the baseline as their vertical origin. Matching
+  // the highest and lowest baselines reserves the source header and footer
+  // bands instead of forcing all text into a generic 14pt top margin.
+  const baselines = bounds.map((item) => item.y).filter((value): value is number => value !== null);
+  const hasPageHeight = Number.isFinite(pageHeight) && (pageHeight ?? 0) > 0 && baselines.length >= 2;
+  const topPoints = hasPageHeight ? (pageHeight as number) - Math.max(...baselines) : 14;
+  const bottomPoints = hasPageHeight ? Math.min(...baselines) : 14;
+  return {
+    top: toTwips(topPoints, 2400),
+    right: horizontal.right,
+    bottom: toTwips(bottomPoints, 1440),
+    left: horizontal.left,
+  };
+}
+
+export function needsSpaceBetweenTextItems(previous: TextItem, current: TextItem) {
+  const previousEnd = (previous.transform?.[4] ?? 0) + (previous.width ?? 0);
+  const nextStart = current.transform?.[4] ?? previousEnd;
+  const fontSize = Math.abs(current.transform?.[3] ?? 11);
+  const value = current.str ?? "";
+  return nextStart - previousEnd > Math.max(1, fontSize * 0.15) && !",.;:!?%)]}".includes(value[0] ?? "");
+}
+
+/**
+ * Converts excess baseline distance into Word paragraph spacing. The normal
+ * line-height allowance is subtracted first, so ordinary single-spaced lines
+ * do not accumulate artificial gaps. A cap protects against stray PDF text
+ * positioned far away from the surrounding body copy.
+ */
+/**
+ * Reconstruct a line's horizontal offset relative to the inferred page margin.
+ * Centered and right-aligned lines use Word alignment instead of positional
+ * indentation. Clamp extreme coordinates so malformed PDF geometry cannot
+ * push editable text outside the page.
+ */
+export function inferPdfListHangingIndentTwips(text: string, fontSize: number) {
+  const isListItem = /^(?:[•◦▪‣⁃*-]|\(?\d{1,3}[.)]|\(?[a-zA-Z][.)])\s+/.test(text.trim());
+  return isListItem
+    ? Math.min(360, Math.max(180, Math.round(Math.max(1, fontSize) * 20)))
+    : 0;
+}
+
+export function inferPdfLineIndentTwips(line: TextItem[], pageWidth: number, marginLeftTwips: number) {
+  if (!line.length || !Number.isFinite(pageWidth) || pageWidth <= 0) return 0;
+  const alignment = inferPdfLineAlignment(line, pageWidth);
+  if (alignment !== "left") return 0;
+  const x = line[0]?.transform?.[4];
+  if (!Number.isFinite(x)) return 0;
+  const rawIndent = Math.round((x as number) * 20) - marginLeftTwips;
+  return Math.max(0, Math.min(Math.round(pageWidth * 10), rawIndent));
+}
+
+export function inferParagraphSpacingBeforeTwips(previous: TextItem[], current: TextItem[]) {
+  const previousY = previous[0]?.transform?.[5];
+  const currentY = current[0]?.transform?.[5];
+  if (!Number.isFinite(previousY) || !Number.isFinite(currentY)) return 0;
+
+  const previousSize = Math.abs(previous[0]?.transform?.[3] ?? 11);
+  const currentSize = Math.abs(current[0]?.transform?.[3] ?? 11);
+  const expectedLineHeight = Math.max(previousSize, currentSize, 1) * 1.2;
+  const baselineDistance = Math.abs((previousY as number) - (currentY as number));
+  const extraGapPoints = Math.max(0, baselineDistance - expectedLineHeight);
+  return Math.min(2880, Math.round(extraGapPoints * 20));
+}
+
+/**
+ * Infer alignment only for short, geometrically centred/right-edge text blocks.
+ * Full-width body lines often have a centred bounding-box midpoint even when
+ * they are ordinary left-aligned prose (especially in justified PDFs).
+ */
+export function inferPdfLineAlignment(line: TextItem[], pageWidth: number): "left" | "center" | "right" {
+  if (!Number.isFinite(pageWidth) || pageWidth <= 0 || line.length === 0) return "left";
+  const firstX = line[0]?.transform?.[4];
+  const lineWidth = line.reduce((total, item) => total + Math.max(0, item.width ?? 0), 0);
+  if (!Number.isFinite(firstX) || lineWidth <= 0) return "left";
+  const right = (firstX as number) + lineWidth;
+  const center = (firstX as number) + lineWidth / 2;
+  // Body text commonly spans most of the printable width; alignment should
+  // not be inferred from its midpoint or right edge alone.
+  if (lineWidth > pageWidth * 0.72) return "left";
+  if (Math.abs(center - pageWidth / 2) <= pageWidth * 0.035) return "center";
+  if (Math.abs(right - pageWidth) <= pageWidth * 0.05) return "right";
+  return "left";
+}
+
 function makeParagraph(
   line: TextItem[],
   pageIndex: number,

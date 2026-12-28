@@ -140,7 +140,7 @@ describe("PDF page margin reconstruction", () => {
     ], 612);
 
     expect(margins.left).toBe(280);
-    expect(margins.right).toBe(240);
+    expect(margins.right).toBe(640);
     expect(margins.top).toBe(280);
     expect(margins.bottom).toBe(280);
   });

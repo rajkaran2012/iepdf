@@ -19,7 +19,7 @@ vi.mock("./PdfImageExtraction", () => ({
 
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
-import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
+import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, inferPdfLineAlignment, inferPdfPageMargins, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -128,6 +128,65 @@ describe("PDF page-level column layout detection", () => {
     ];
     expect(detectTwoColumnLayout(lines, 0)).toBeNull();
     expect(detectTwoColumnLayout(lines, Number.NaN)).toBeNull();
+  });
+});
+
+describe("PDF line alignment inference", () => {
+  it("keeps wide body lines left-aligned even when their midpoint is near page centre", () => {
+    expect(inferPdfLineAlignment([
+      { str: "A long body line", transform: [1, 0, 0, 12, 35, 700], width: 525 },
+    ], 595)).toBe("left");
+  });
+
+  it("recognizes a short centred heading", () => {
+    expect(inferPdfLineAlignment([
+      { str: "Guidelines on Clubbing of Open Positions", transform: [1, 0, 0, 12, 190, 700], width: 215 },
+    ], 595)).toBe("center");
+  });
+
+  it("recognizes a short right-edge signature line", () => {
+    expect(inferPdfLineAlignment([
+      { str: "August 23, 2017", transform: [1, 0, 0, 12, 470, 700], width: 100 },
+    ], 595)).toBe("right");
+  });
+
+  it("defaults to left alignment for invalid geometry", () => {
+    expect(inferPdfLineAlignment([], 595)).toBe("left");
+    expect(inferPdfLineAlignment([{ str: "text", width: 20 }], 0)).toBe("left");
+  });
+});
+
+describe("PDF page margin reconstruction", () => {
+  it("infers narrow source margins instead of imposing a fixed 36pt inset", () => {
+    const margins = inferPdfPageMargins([
+      { str: "Left body", transform: [1, 0, 0, 12, 14, 700], width: 120 },
+      { str: "Right body", transform: [1, 0, 0, 12, 440, 700], width: 140 },
+      { str: "Footer", transform: [1, 0, 0, 10, 24, 30], width: 560 },
+    ], 612);
+
+    expect(margins.left).toBe(280);
+    expect(margins.right).toBe(640);
+    expect(margins.top).toBe(280);
+    expect(margins.bottom).toBe(280);
+  });
+
+  it("infers the original top and bottom text bands from PDF baselines", () => {
+    const margins = inferPdfPageMargins([
+      { str: "Header", transform: [1, 0, 0, 12, 72, 728], width: 120 },
+      { str: "Body", transform: [1, 0, 0, 12, 72, 500], width: 180 },
+      { str: "Footer", transform: [1, 0, 0, 10, 72, 63], width: 440 },
+    ], 595, 842);
+
+    expect(margins.top).toBe(2280);
+    expect(margins.bottom).toBe(1260);
+  });
+
+  it("uses safe defaults when page geometry or text bounds are unavailable", () => {
+    expect(inferPdfPageMargins([], 612)).toEqual({
+      top: 360, right: 360, bottom: 360, left: 360,
+    });
+    expect(inferPdfPageMargins([{ str: "x", transform: [1, 0, 0, 12, 10, 10] }], 0))
+      .toEqual({ top: 360, right: 360, bottom: 360, left: 360 });
   });
 });
 

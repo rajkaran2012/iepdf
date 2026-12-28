@@ -20,6 +20,9 @@ const operators = {
   paintInlineImageXObject: 12,
   paintInlineImageXObjectGroup: 13,
   paintImageXObjectRepeat: 14,
+  save: 15,
+  restore: 16,
+  transform: 17,
 };
 
 describe("decodePdfImageData", () => {
@@ -145,9 +148,34 @@ describe("extractPageImageResources", () => {
       height: 100,
       data: image,
       source: "page",
+      placements: [{ x: 0, y: 0, width: 1, height: 1, transform: [1, 0, 0, 1, 0, 0] }],
     }]);
     expect(objs.get).toHaveBeenCalledWith("img_page", expect.any(Function), expect.any(Function));
     expect(commonObjs.get).not.toHaveBeenCalled();
+  });
+
+  it("retrieves JPEG XObject resources and preserves their page placement", async () => {
+    const image = { width: 241, height: 105, kind: 2, data: new Uint8Array(241 * 105 * 3) };
+    const objs = cache({ img_jpeg: image });
+    const result = await extractPageImageResources(
+      {
+        fnArray: [17, 11],
+        argsArray: [
+          [120, 0, 0, 52, 72, 770],
+          ["img_jpeg", 241, 105],
+        ],
+      },
+      { objs, commonObjs: cache() },
+      operators,
+    );
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      id: "img_jpeg",
+      width: 241,
+      height: 105,
+      placements: [{ x: 72, y: 770, width: 120, height: 52 }],
+    });
   });
 
   it("retrieves g_-prefixed shared resources from commonObjs", async () => {
@@ -161,12 +189,35 @@ describe("extractPageImageResources", () => {
       operators,
     );
 
-    expect(result[0]).toMatchObject({ id: "g_logo", source: "shared", data: image });
+    expect(result[0]).toMatchObject({
+      id: "g_logo", source: "shared", data: image,
+      placements: [{ x: 0, y: 0, width: 1, height: 1, transform: [1, 0, 0, 1, 0, 0] }],
+    });
     expect(commonObjs.get).toHaveBeenCalledOnce();
     expect(objs.get).not.toHaveBeenCalled();
   });
 
-  it("deduplicates repeated references to the same image resource", async () => {
+  it("applies PDF.js transform operands supplied as six direct arguments", async () => {
+    const image = { width: 241, height: 105, kind: 2, data: new Uint8Array(241 * 105 * 3) };
+    const objs = cache({ img_logo: image });
+    const result = await extractPageImageResources(
+      {
+        fnArray: [17, 10],
+        argsArray: [
+          [120, 0, 0, 52, 72, 770],
+          ["img_logo", 241, 105],
+        ],
+      },
+      { objs, commonObjs: cache() },
+      operators,
+    );
+
+    expect(result[0].placements).toEqual([
+      { x: 72, y: 770, width: 120, height: 52, transform: [120, 0, 0, 52, 72, 770] },
+    ]);
+  });
+
+  it("deduplicates image bytes while retaining every painted placement", async () => {
     const image = { width: 10, height: 10, data: new Uint8Array(4) };
     const objs = cache({ img_repeat: image });
 
@@ -184,6 +235,7 @@ describe("extractPageImageResources", () => {
     );
 
     expect(result).toHaveLength(1);
+    expect(result[0].placements).toHaveLength(3);
     expect(objs.get).toHaveBeenCalledOnce();
   });
 
@@ -202,6 +254,7 @@ describe("extractPageImageResources", () => {
       height: 3,
       data: inline,
       source: "inline",
+      placements: [{ x: 0, y: 0, width: 1, height: 1, transform: [1, 0, 0, 1, 0, 0] }],
     }]);
   });
 
@@ -249,8 +302,8 @@ describe("extractPageImageResources", () => {
       data: image,
       source: "repeat",
       placements: [
-        { x: 10, y: 20, width: 24, height: 24 },
-        { x: 40, y: 60, width: 24, height: 24 },
+        { x: 10, y: 20, width: 24, height: 24, transform: [2, 0, 0, 3, 10, 20] },
+        { x: 40, y: 60, width: 24, height: 24, transform: [2, 0, 0, 3, 40, 60] },
       ],
     }]);
     expect(objs.get).toHaveBeenCalledOnce();

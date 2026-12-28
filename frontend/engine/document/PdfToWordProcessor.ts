@@ -1,5 +1,4 @@
-import { Document, HeadingLevel, ImageRun, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from "docx";
-import { detectSimpleTextTable } from "./PdfTableLayout";
+import { AlignmentType, Document, HeadingLevel, ImageRun, Packer, Paragraph, TextRun } from "docx";
 import { encodePdfImageAsPng, extractPageImageResources } from "./PdfImageExtraction";
 import { groupOcrWordsIntoLines, type OcrWordBox } from "./PdfOcrLayout";
 
@@ -88,36 +87,59 @@ export function splitLineAtColumnGaps(line: TextItem[], pageWidth: number) {
  */
 export function detectTwoColumnLayout(lines: TextItem[][], pageWidth: number) {
   if (!Number.isFinite(pageWidth) || pageWidth <= 0) return null;
-  // Include every positioned fragment, not just the first fragment on each
-  // baseline. Two-column PDFs commonly place left and right text on the same
-  // baseline, so a line-level first-item scan hides the right-column starts.
-  const starts = lines
-    .flatMap((line) => line
-      .filter((item) => Boolean(item.str?.trim()))
-      .map((item) => item.transform?.[4]))
-    .filter((x): x is number => typeof x === "number" && Number.isFinite(x))
-    .sort((a, b) => a - b);
-  if (starts.length < 4) return null;
 
-  const minimumGutter = Math.max(48, pageWidth * 0.12);
-  let bestGap = 0;
-  let bestIndex = -1;
-  for (let index = 1; index < starts.length; index += 1) {
-    const gap = starts[index] - starts[index - 1];
-    if (gap > bestGap) {
-      bestGap = gap;
-      bestIndex = index;
+  // Split only on a real, wide horizontal gutter. Use the start of each
+  // resulting text block, not every word's x-coordinate, so ordinary
+  // paragraph widths and indents cannot manufacture a second column.
+  const blockStarts = lines.flatMap((line) =>
+    splitLineAtColumnGaps(line, pageWidth)
+      .map((block) => block[0]?.transform?.[4])
+      .filter((x): x is number => typeof x === "number" && Number.isFinite(x)),
+  ).filter((x) => x >= pageWidth * 0.15 && x <= pageWidth * 0.85).sort((a, b) => a - b);
+
+  if (blockStarts.length < 6) return null;
+  let splitX = 0;
+  let largestGap = 0;
+  let splitIndex = -1;
+  for (let i = 1; i < blockStarts.length; i += 1) {
+    const gap = blockStarts[i] - blockStarts[i - 1];
+    if (gap > largestGap) {
+      largestGap = gap;
+      splitX = (blockStarts[i] + blockStarts[i - 1]) / 2;
+      splitIndex = i;
     }
   }
-  if (bestIndex < 0 || bestGap < minimumGutter) return null;
-  const splitX = (starts[bestIndex - 1] + starts[bestIndex]) / 2;
-  const leftLineCount = lines.filter((line) =>
-    line.some((item) => (item.transform?.[4] ?? Number.POSITIVE_INFINITY) < splitX),
-  ).length;
-  const rightLineCount = lines.filter((line) =>
-    line.some((item) => (item.transform?.[4] ?? Number.NEGATIVE_INFINITY) >= splitX),
-  ).length;
-  if (leftLineCount < 2 || rightLineCount < 2) return null;
+  if (largestGap < Math.max(96, pageWidth * 0.18) || splitIndex < 3 || blockStarts.length - splitIndex < 3) {
+    return null;
+  }
+
+  const leftStarts = blockStarts.slice(0, splitIndex);
+  const rightStarts = blockStarts.slice(splitIndex);
+  const leftMedian = leftStarts[Math.floor(leftStarts.length / 2)];
+  const rightMedian = rightStarts[Math.floor(rightStarts.length / 2)];
+  if (leftMedian >= pageWidth * 0.35 || rightMedian <= pageWidth * 0.45) return null;
+
+  // Both blocks must have independent vertical coverage; a short indented
+  // list or a few side labels should not switch the entire Word section to
+  // two-column flow.
+  const leftYs = lines.filter((line) => (line[0]?.transform?.[4] ?? Infinity) < splitX)
+    .map((line) => line[0]?.transform?.[5]).filter((y): y is number => typeof y === "number" && Number.isFinite(y));
+  const rightYs = lines.filter((line) => (line[0]?.transform?.[4] ?? -Infinity) >= splitX)
+    .map((line) => line[0]?.transform?.[5]).filter((y): y is number => typeof y === "number" && Number.isFinite(y));
+  if (leftYs.length < 6 || rightYs.length < 6) return null;
+  const span = (ys: number[]) => Math.max(...ys) - Math.min(...ys);
+  const leftSpan = span(leftYs);
+  const rightSpan = span(rightYs);
+  const minimumVerticalSpan = Math.max(90, pageWidth * 0.18);
+  if (Math.min(leftSpan, rightSpan) < minimumVerticalSpan) return null;
+
+  // A genuine two-column page has sustained text in both columns over a
+  // shared vertical region. A footer, right-aligned signature, or isolated
+  // heading can create a large horizontal gap but cannot satisfy this test.
+  const overlap = Math.min(Math.max(...leftYs), Math.max(...rightYs)) -
+    Math.max(Math.min(...leftYs), Math.min(...rightYs));
+  if (overlap < Math.max(72, pageWidth * 0.14)) return null;
+
   return { columnCount: 2 as const, splitX };
 }
 
@@ -128,6 +150,56 @@ export function shouldUseOcrForPage(items: TextItem[], hasImageContent: boolean)
   return textLength === 0 || (hasImageContent && textLength < 80);
 }
 
+/**
+ * Infer horizontal page margins from positioned text instead of assuming
+ * every PDF uses the same 36pt inset. Percentile bounds reduce the influence
+ * of isolated page numbers, signatures, and unusually indented list items.
+ */
+export function inferPdfPageMargins(items: TextItem[], pageWidth: number, pageHeight?: number) {
+  const bounds = items.flatMap((item) => {
+    const x = item.transform?.[4];
+    const y = item.transform?.[5];
+    const width = item.width;
+    if (!item.str?.trim() || !Number.isFinite(x) || !Number.isFinite(width) || (width ?? 0) <= 0) return [];
+    return [{
+      left: Math.max(0, x as number),
+      right: Math.min(pageWidth, (x as number) + (width as number)),
+      y: Number.isFinite(y) ? y as number : null,
+    }];
+  }).filter((item) => item.right > item.left);
+
+  if (!Number.isFinite(pageWidth) || pageWidth <= 0 || bounds.length < 2) {
+    return { top: 360, right: 360, bottom: 360, left: 360 };
+  }
+
+  const lefts = bounds.map((item) => item.left).sort((a, b) => a - b);
+  const rights = bounds.map((item) => item.right).sort((a, b) => a - b);
+  const percentile = (values: number[], fraction: number) =>
+    values[Math.min(values.length - 1, Math.floor((values.length - 1) * fraction))];
+  const leftPoints = percentile(lefts, 0.05);
+  const rightPoints = pageWidth - percentile(rights, 0.95);
+  const toTwips = (points: number, maximum = 1440) =>
+    Math.max(120, Math.min(maximum, Math.round(points * 20)));
+  const horizontal = {
+    left: toTwips(leftPoints),
+    right: toTwips(rightPoints),
+  };
+
+  // PDF.js text transforms use the baseline as their vertical origin. Matching
+  // the highest and lowest baselines reserves the source header and footer
+  // bands instead of forcing all text into a generic 14pt top margin.
+  const baselines = bounds.map((item) => item.y).filter((value): value is number => value !== null);
+  const hasPageHeight = Number.isFinite(pageHeight) && (pageHeight ?? 0) > 0 && baselines.length >= 2;
+  const topPoints = hasPageHeight ? (pageHeight as number) - Math.max(...baselines) : 14;
+  const bottomPoints = hasPageHeight ? Math.min(...baselines) : 14;
+  return {
+    top: toTwips(topPoints, 2400),
+    right: horizontal.right,
+    bottom: toTwips(bottomPoints, 1440),
+    left: horizontal.left,
+  };
+}
+
 export function needsSpaceBetweenTextItems(previous: TextItem, current: TextItem) {
   const previousEnd = (previous.transform?.[4] ?? 0) + (previous.width ?? 0);
   const nextStart = current.transform?.[4] ?? previousEnd;
@@ -136,7 +208,27 @@ export function needsSpaceBetweenTextItems(previous: TextItem, current: TextItem
   return nextStart - previousEnd > Math.max(1, fontSize * 0.15) && !",.;:!?%)]}".includes(value[0] ?? "");
 }
 
-function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number) {
+/**
+ * Infer alignment only for short, geometrically centred/right-edge text blocks.
+ * Full-width body lines often have a centred bounding-box midpoint even when
+ * they are ordinary left-aligned prose (especially in justified PDFs).
+ */
+export function inferPdfLineAlignment(line: TextItem[], pageWidth: number): "left" | "center" | "right" {
+  if (!Number.isFinite(pageWidth) || pageWidth <= 0 || line.length === 0) return "left";
+  const firstX = line[0]?.transform?.[4];
+  const lineWidth = line.reduce((total, item) => total + Math.max(0, item.width ?? 0), 0);
+  if (!Number.isFinite(firstX) || lineWidth <= 0) return "left";
+  const right = (firstX as number) + lineWidth;
+  const center = (firstX as number) + lineWidth / 2;
+  // Body text commonly spans most of the printable width; alignment should
+  // not be inferred from its midpoint or right edge alone.
+  if (lineWidth > pageWidth * 0.72) return "left";
+  if (Math.abs(center - pageWidth / 2) <= pageWidth * 0.035) return "center";
+  if (Math.abs(right - pageWidth) <= pageWidth * 0.025) return "right";
+  return "left";
+}
+
+function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number, pageWidth: number, marginLeftTwips: number) {
   const text = line.reduce((result, item, index) => {
     const value = item.str ?? "";
     if (!value) return result;
@@ -162,11 +254,17 @@ function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number) {
     }));
     return runs;
   });
+  const alignment = inferPdfLineAlignment(line, pageWidth);
   const firstX = line[0]?.transform?.[4] ?? 36;
   return new Paragraph({
     heading,
-    indent: { left: Math.max(0, Math.round(firstX * 20) - 720) },
-    spacing: { after: 100 },
+    alignment: alignment === "center" ? AlignmentType.CENTER : alignment === "right" ? AlignmentType.RIGHT : AlignmentType.LEFT,
+    // Centered/right-aligned blocks are positioned by Word's alignment model;
+    // applying their PDF x-coordinate as a left indent would push them off-page.
+    indent: alignment !== "left"
+      ? { left: 0 }
+      : { left: Math.max(0, Math.round(firstX * 20) - marginLeftTwips) },
+    spacing: { after: 0 },
     children,
     ...(pageIndex > 0 && lineIndex === 0 ? { pageBreakBefore: true } : {}),
   });
@@ -244,7 +342,7 @@ type PdfWordSection = {
     };
     column?: { count: number; space: number };
   };
-  children: (Paragraph | Table)[];
+  children: Paragraph[];
 };
 
 export function buildPdfWordDocument(title: string, sections: PdfWordSection[]) {
@@ -294,7 +392,7 @@ export class PdfToWordProcessor {
       for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
         const page = await pdf.getPage(pageNumber);
         const viewport = page.getViewport({ scale: 1 });
-        const pageChildren: (Paragraph | Table)[] = [];
+        const pageChildren: Paragraph[] = [];
         options.onProgress?.({
           phase: "reading",
           completed: pageNumber - 1,
@@ -313,6 +411,9 @@ export class PdfToWordProcessor {
           paintInlineImageXObject: pdfjs.OPS.paintInlineImageXObject,
           paintInlineImageXObjectGroup: pdfjs.OPS.paintInlineImageXObjectGroup,
           paintImageXObjectRepeat: pdfjs.OPS.paintImageXObjectRepeat,
+          save: pdfjs.OPS.save,
+          restore: pdfjs.OPS.restore,
+          transform: pdfjs.OPS.transform,
         };
         const imageOperators = new Set(
           Object.values(imageOperatorValues).filter(
@@ -385,6 +486,7 @@ export class PdfToWordProcessor {
         }
 
         const pageLines = [...lines, ...ocrLines];
+        const pageMargins = inferPdfPageMargins(items, viewport.width, viewport.height);
         const orderedLines = columnLayout
           ? (() => {
               const leftColumn: TextItem[][] = [];
@@ -401,61 +503,20 @@ export class PdfToWordProcessor {
               (b[0]?.transform?.[5] ?? 0) - (a[0]?.transform?.[5] ?? 0),
             );
 
-        const positionedFragments = pageLines.flatMap((line) =>
-          line
-            .filter((item) => Boolean(item.str?.trim()) && Number.isFinite(item.transform?.[4]) && Number.isFinite(item.transform?.[5]))
-            .map((item) => ({
-              text: item.str ?? "",
-              x: item.transform?.[4] ?? 0,
-              y: item.transform?.[5] ?? 0,
-              width: Math.max(0, item.width ?? 0),
-            })),
-        );
-        // Two-column prose has repeated x positions too, but must remain column flow.
-        const detectedTable = columnLayout ? null : detectSimpleTextTable(positionedFragments, viewport.width);
-        let tableInserted = false;
-        const tableCellTexts = new Set(
-          detectedTable?.rows.flat().map((cell) => cell.replace(/\\s+/g, "").toLocaleLowerCase()).filter(Boolean) ?? [],
-        );
-
+        // Text alignment alone cannot prove that a PDF contains a table.
+        // Treating repeated paragraph indents as table cells caused content
+        // loss and reordering. Until vector-grid/table-structure evidence is
+        // available, preserve every extracted line as editable paragraph text.
         orderedLines.forEach((line, index) => {
-          const fragments = line.map((item) => (item.str ?? "").trim()).filter(Boolean);
-          const lineIsTableContent = Boolean(detectedTable) &&
-            fragments.length > 0 &&
-            fragments.every((fragment) => {
-              const normalized = fragment.replace(/\\s+/g, "").toLocaleLowerCase();
-              return [...tableCellTexts].some((cell) => cell === normalized || cell.includes(normalized) || normalized.includes(cell));
-            });
-
-          if (lineIsTableContent && detectedTable) {
-            if (!tableInserted) {
-              const rows = detectedTable.rows.map((row) =>
-                new TableRow({
-                  children: row.map((cell) =>
-                    new TableCell({
-                      children: [new Paragraph({ children: [new TextRun({ text: cell })] })],
-                    }),
-                  ),
-                }),
-              );
-              pageChildren.push(new Table({
-                width: { size: 100, type: WidthType.PERCENTAGE },
-                rows,
-              }));
-              tableInserted = true;
-            }
-            return;
-          }
-
-          const paragraph = makeParagraph(line, 0, index);
+          const paragraph = makeParagraph(line, 0, index, viewport.width, pageMargins.left);
           if (paragraph) pageChildren.push(paragraph);
         });
 
         for (const resource of imageResources) {
-          // Optimized atlases and repeated-image groups need crop/placement reconstruction.
-          // Do not embed an entire atlas as though it were one visible page image.
-          if (resource.source === "inline-group" || resource.source === "repeat") {
-            warnings.push(`Page ${pageNumber} contains grouped or repeated images whose exact placement could not yet be reconstructed.`);
+          // Inline image groups are cropped atlas draws. Their crop rectangles
+          // must be reconstructed before they can be safely embedded.
+          if (resource.source === "inline-group") {
+            warnings.push(`Page ${pageNumber} contains cropped image-atlas content whose exact crop could not yet be reconstructed.`);
             continue;
           }
           const imagePixels = resource.width * resource.height;
@@ -477,21 +538,46 @@ export class PdfToWordProcessor {
               warnings.push("Some PDF images were omitted because the 24 MiB embedded-image budget was reached.");
               break;
             }
-            const maxWidth = 624;
-            const maxHeight = 864;
-            const scale = Math.min(1, maxWidth / encoded.width, maxHeight / encoded.height);
-            pageChildren.push(new Paragraph({
-              spacing: { before: 120, after: 120 },
-              children: [new ImageRun({
-                data: encoded.data,
-                type: "png",
-                transformation: {
-                  width: Math.max(1, Math.round(encoded.width * scale)),
-                  height: Math.max(1, Math.round(encoded.height * scale)),
-                },
-                altText: { name: "Extracted PDF image" },
-              })],
-            }));
+
+            const placements = resource.placements?.length
+              ? resource.placements
+              : [{ x: 0, y: 0, width: viewport.width, height: viewport.height }];
+            for (const placement of placements) {
+              const widthPoints = Math.abs(placement.width);
+              const heightPoints = Math.abs(placement.height);
+              if (
+                !Number.isFinite(placement.x) || !Number.isFinite(placement.y) ||
+                !Number.isFinite(widthPoints) || !Number.isFinite(heightPoints) ||
+                widthPoints < 0.5 || heightPoints < 0.5
+              ) {
+                warnings.push(`Page ${pageNumber} contains an image with invalid placement coordinates.`);
+                continue;
+              }
+
+              // PDF coordinates use a bottom-left origin; Word page offsets
+              // use a top-left origin. DOCX floating offsets are EMUs.
+              const leftEmu = Math.round(placement.x * 12700);
+              const topEmu = Math.round((viewport.height - placement.y - heightPoints) * 12700);
+              const widthPx = Math.max(1, Math.round(widthPoints * 96 / 72));
+              const heightPx = Math.max(1, Math.round(heightPoints * 96 / 72));
+
+              pageChildren.push(new Paragraph({
+                children: [new ImageRun({
+                  data: encoded.data,
+                  type: "png",
+                  transformation: { width: widthPx, height: heightPx },
+                  floating: {
+                    horizontalPosition: { relative: "page", offset: leftEmu },
+                    verticalPosition: { relative: "page", offset: topEmu },
+                    allowOverlap: true,
+                    behindDocument: false,
+                    lockAnchor: true,
+                    layoutInCell: true,
+                  },
+                  altText: { name: "Extracted PDF image" },
+                })],
+              }));
+            }
             embeddedImageBytes += encoded.data.byteLength;
             embeddedImagePixels += imagePixels;
           } catch {
@@ -507,7 +593,7 @@ export class PdfToWordProcessor {
                   width: pdfPointsToDocxTwips(viewport.width),
                   height: pdfPointsToDocxTwips(viewport.height),
                 },
-                margin: { top: 720, right: 720, bottom: 720, left: 720 },
+                margin: pageMargins,
               },
               ...(columnLayout ? { column: { count: 2, space: 720 } } : {}),
             },
@@ -535,7 +621,7 @@ export class PdfToWordProcessor {
         ocrPages,
         warnings: [
           ...warnings,
-          "This conversion reconstructs editable text, basic headings, conservatively detected simple tables, detected two-column text flow and supported embedded images. Images are currently placed after page text; complex tables, headers, footers and exact page positioning may need manual correction.",
+          "This conversion reconstructs editable text and places supported embedded images at their extracted page coordinates. Cropped image atlases, complex tables, headers, footers, rotated or skewed images and exact typography may still need manual correction.",
         ],
       };
     } finally {

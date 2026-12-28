@@ -155,12 +155,17 @@ export function shouldUseOcrForPage(items: TextItem[], hasImageContent: boolean)
  * every PDF uses the same 36pt inset. Percentile bounds reduce the influence
  * of isolated page numbers, signatures, and unusually indented list items.
  */
-export function inferPdfPageMargins(items: TextItem[], pageWidth: number) {
+export function inferPdfPageMargins(items: TextItem[], pageWidth: number, pageHeight?: number) {
   const bounds = items.flatMap((item) => {
     const x = item.transform?.[4];
+    const y = item.transform?.[5];
     const width = item.width;
     if (!item.str?.trim() || !Number.isFinite(x) || !Number.isFinite(width) || (width ?? 0) <= 0) return [];
-    return [{ left: Math.max(0, x as number), right: Math.min(pageWidth, (x as number) + (width as number)) }];
+    return [{
+      left: Math.max(0, x as number),
+      right: Math.min(pageWidth, (x as number) + (width as number)),
+      y: Number.isFinite(y) ? y as number : null,
+    }];
   }).filter((item) => item.right > item.left);
 
   if (!Number.isFinite(pageWidth) || pageWidth <= 0 || bounds.length < 2) {
@@ -173,14 +178,26 @@ export function inferPdfPageMargins(items: TextItem[], pageWidth: number) {
     values[Math.min(values.length - 1, Math.floor((values.length - 1) * fraction))];
   const leftPoints = percentile(lefts, 0.05);
   const rightPoints = pageWidth - percentile(rights, 0.95);
-  const toTwips = (points: number) => Math.max(120, Math.min(1440, Math.round(points * 20)));
+  const toTwips = (points: number, maximum = 1440) =>
+    Math.max(120, Math.min(maximum, Math.round(points * 20)));
   const horizontal = {
     left: toTwips(leftPoints),
     right: toTwips(rightPoints),
   };
-  // Vertical layout is reconstructed from content flow; retain a modest,
-  // predictable inset rather than letting footer text collapse the body.
-  return { top: 280, right: horizontal.right, bottom: 280, left: horizontal.left };
+
+  // PDF.js text transforms use the baseline as their vertical origin. Matching
+  // the highest and lowest baselines reserves the source header and footer
+  // bands instead of forcing all text into a generic 14pt top margin.
+  const baselines = bounds.map((item) => item.y).filter((value): value is number => value !== null);
+  const hasPageHeight = Number.isFinite(pageHeight) && (pageHeight ?? 0) > 0 && baselines.length >= 2;
+  const topPoints = hasPageHeight ? (pageHeight as number) - Math.max(...baselines) : 14;
+  const bottomPoints = hasPageHeight ? Math.min(...baselines) : 14;
+  return {
+    top: toTwips(topPoints, 2400),
+    right: horizontal.right,
+    bottom: toTwips(bottomPoints, 1440),
+    left: horizontal.left,
+  };
 }
 
 export function needsSpaceBetweenTextItems(previous: TextItem, current: TextItem) {
@@ -230,7 +247,7 @@ function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number, p
     indent: centered || rightAligned
       ? { left: 0 }
       : { left: Math.max(0, Math.round(firstX * 20) - marginLeftTwips) },
-    spacing: { after: 80 },
+    spacing: { after: 0 },
     children,
     ...(pageIndex > 0 && lineIndex === 0 ? { pageBreakBefore: true } : {}),
   });
@@ -453,7 +470,7 @@ export class PdfToWordProcessor {
         }
 
         const pageLines = [...lines, ...ocrLines];
-        const pageMargins = inferPdfPageMargins(items, viewport.width);
+        const pageMargins = inferPdfPageMargins(items, viewport.width, viewport.height);
         const orderedLines = columnLayout
           ? (() => {
               const leftColumn: TextItem[][] = [];

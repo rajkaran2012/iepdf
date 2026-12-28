@@ -1,4 +1,4 @@
-import { Document, HeadingLevel, ImageRun, Packer, Paragraph, TextRun } from "docx";
+import { AlignmentType, Document, HeadingLevel, ImageRun, Packer, Paragraph, TextRun } from "docx";
 import { encodePdfImageAsPng, extractPageImageResources } from "./PdfImageExtraction";
 import { groupOcrWordsIntoLines, type OcrWordBox } from "./PdfOcrLayout";
 
@@ -150,6 +150,39 @@ export function shouldUseOcrForPage(items: TextItem[], hasImageContent: boolean)
   return textLength === 0 || (hasImageContent && textLength < 80);
 }
 
+/**
+ * Infer horizontal page margins from positioned text instead of assuming
+ * every PDF uses the same 36pt inset. Percentile bounds reduce the influence
+ * of isolated page numbers, signatures, and unusually indented list items.
+ */
+export function inferPdfPageMargins(items: TextItem[], pageWidth: number) {
+  const bounds = items.flatMap((item) => {
+    const x = item.transform?.[4];
+    const width = item.width;
+    if (!item.str?.trim() || !Number.isFinite(x) || !Number.isFinite(width) || (width ?? 0) <= 0) return [];
+    return [{ left: Math.max(0, x as number), right: Math.min(pageWidth, (x as number) + (width as number)) }];
+  }).filter((item) => item.right > item.left);
+
+  if (!Number.isFinite(pageWidth) || pageWidth <= 0 || bounds.length < 2) {
+    return { top: 360, right: 360, bottom: 360, left: 360 };
+  }
+
+  const lefts = bounds.map((item) => item.left).sort((a, b) => a - b);
+  const rights = bounds.map((item) => item.right).sort((a, b) => a - b);
+  const percentile = (values: number[], fraction: number) =>
+    values[Math.min(values.length - 1, Math.floor((values.length - 1) * fraction))];
+  const leftPoints = percentile(lefts, 0.05);
+  const rightPoints = pageWidth - percentile(rights, 0.95);
+  const toTwips = (points: number) => Math.max(120, Math.min(1440, Math.round(points * 20)));
+  const horizontal = {
+    left: toTwips(leftPoints),
+    right: toTwips(rightPoints),
+  };
+  // Vertical layout is reconstructed from content flow; retain a modest,
+  // predictable inset rather than letting footer text collapse the body.
+  return { top: 280, right: horizontal.right, bottom: 280, left: horizontal.left };
+}
+
 export function needsSpaceBetweenTextItems(previous: TextItem, current: TextItem) {
   const previousEnd = (previous.transform?.[4] ?? 0) + (previous.width ?? 0);
   const nextStart = current.transform?.[4] ?? previousEnd;
@@ -158,7 +191,7 @@ export function needsSpaceBetweenTextItems(previous: TextItem, current: TextItem
   return nextStart - previousEnd > Math.max(1, fontSize * 0.15) && !",.;:!?%)]}".includes(value[0] ?? "");
 }
 
-function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number) {
+function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number, pageWidth: number, marginLeftTwips: number) {
   const text = line.reduce((result, item, index) => {
     const value = item.str ?? "";
     if (!value) return result;
@@ -185,10 +218,15 @@ function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number) {
     return runs;
   });
   const firstX = line[0]?.transform?.[4] ?? 36;
+  const lineWidth = line.reduce((total, item) => total + Math.max(0, item.width ?? 0), 0);
+  const lineCenter = firstX + lineWidth / 2;
+  const centered = Math.abs(lineCenter - pageWidth / 2) <= pageWidth * 0.045;
+  const rightAligned = !centered && Math.abs((firstX + lineWidth) - pageWidth) <= pageWidth * 0.035;
   return new Paragraph({
     heading,
-    indent: { left: Math.max(0, Math.round(firstX * 20) - 720) },
-    spacing: { after: 100 },
+    alignment: centered ? AlignmentType.CENTER : rightAligned ? AlignmentType.RIGHT : AlignmentType.LEFT,
+    indent: { left: Math.max(0, Math.round(firstX * 20) - marginLeftTwips) },
+    spacing: { after: 80 },
     children,
     ...(pageIndex > 0 && lineIndex === 0 ? { pageBreakBefore: true } : {}),
   });
@@ -410,6 +448,7 @@ export class PdfToWordProcessor {
         }
 
         const pageLines = [...lines, ...ocrLines];
+        const pageMargins = inferPdfPageMargins(items, viewport.width);
         const orderedLines = columnLayout
           ? (() => {
               const leftColumn: TextItem[][] = [];
@@ -431,7 +470,7 @@ export class PdfToWordProcessor {
         // loss and reordering. Until vector-grid/table-structure evidence is
         // available, preserve every extracted line as editable paragraph text.
         orderedLines.forEach((line, index) => {
-          const paragraph = makeParagraph(line, 0, index);
+          const paragraph = makeParagraph(line, 0, index, viewport.width, pageMargins.left);
           if (paragraph) pageChildren.push(paragraph);
         });
 
@@ -516,7 +555,7 @@ export class PdfToWordProcessor {
                   width: pdfPointsToDocxTwips(viewport.width),
                   height: pdfPointsToDocxTwips(viewport.height),
                 },
-                margin: { top: 720, right: 720, bottom: 720, left: 720 },
+                margin: pageMargins,
               },
               ...(columnLayout ? { column: { count: 2, space: 720 } } : {}),
             },

@@ -19,7 +19,7 @@ vi.mock("./PdfImageExtraction", () => ({
 
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
-import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, inferParagraphSpacingBeforeTwips, inferPdfLineIndentTwips, inferPdfLineAlignment, inferPdfPageMargins, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
+import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, inferParagraphSpacingBeforeTwips, inferPdfLineIndentTwips, inferPdfListHangingIndentTwips, inferPdfLineAlignment, inferPdfPageMargins, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -187,6 +187,22 @@ describe("PDF page margin reconstruction", () => {
     });
     expect(inferPdfPageMargins([{ str: "x", transform: [1, 0, 0, 12, 10, 10] }], 0))
       .toEqual({ top: 360, right: 360, bottom: 360, left: 360 });
+  });
+});
+
+describe("PDF list hanging indentation reconstruction", () => {
+  it("recognizes bullet, numbered and lettered list markers", () => {
+    expect(inferPdfListHangingIndentTwips("• First item", 11)).toBe(220);
+    expect(inferPdfListHangingIndentTwips("2. Second item", 11)).toBe(220);
+    expect(inferPdfListHangingIndentTwips("(a) Third item", 11)).toBe(220);
+  });
+
+  it("does not apply list indentation to ordinary prose", () => {
+    expect(inferPdfListHangingIndentTwips("This is a normal paragraph", 11)).toBe(0);
+  });
+
+  it("bounds hanging indentation for unusually large font sizes", () => {
+    expect(inferPdfListHangingIndentTwips("- List item", 100)).toBe(360);
   });
 });
 

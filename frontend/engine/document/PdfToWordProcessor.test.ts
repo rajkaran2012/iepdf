@@ -588,11 +588,10 @@ describe("OCR warning accuracy", () => {
     });
 
     try {
-      const result = await new PdfToWordProcessor().convert(
+      await expect(new PdfToWordProcessor().convert(
         new File(["%PDF-1.7 fixture"], "blank-scan.pdf"),
-      );
+      )).rejects.toThrow("No readable text was found in this PDF.");
 
-      expect(result.warnings).toContain("Page 1 did not contain recognizable text.");
       expect(worker.terminate).toHaveBeenCalledOnce();
       expect(pdf.destroy).toHaveBeenCalledOnce();
     } finally {

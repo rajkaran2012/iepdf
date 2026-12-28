@@ -145,6 +145,17 @@ describe("PDF page margin reconstruction", () => {
     expect(margins.bottom).toBe(280);
   });
 
+  it("infers the original top and bottom text bands from PDF baselines", () => {
+    const margins = inferPdfPageMargins([
+      { str: "Header", transform: [1, 0, 0, 12, 72, 728], width: 120 },
+      { str: "Body", transform: [1, 0, 0, 12, 72, 500], width: 180 },
+      { str: "Footer", transform: [1, 0, 0, 10, 72, 63], width: 440 },
+    ], 595, 842);
+
+    expect(margins.top).toBe(2280);
+    expect(margins.bottom).toBe(1260);
+  });
+
   it("uses safe defaults when page geometry or text bounds are unavailable", () => {
     expect(inferPdfPageMargins([], 612)).toEqual({
       top: 360, right: 360, bottom: 360, left: 360,

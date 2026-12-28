@@ -23,12 +23,20 @@ export type PdfToWordResult = {
   warnings: string[];
 };
 
+type PdfTextStyle = {
+  fontFamily?: string;
+  fontWeight?: number;
+  italic?: boolean;
+};
+
 type TextItem = {
   str?: string;
   transform?: number[];
   fontName?: string;
   width?: number;
 };
+
+type PdfTextStyles = Record<string, PdfTextStyle>;
 
 type OcrWorker = {
   recognize(image: HTMLCanvasElement): Promise<{ data: { text: string; words?: OcrWordBox[] } }>;
@@ -228,7 +236,14 @@ export function inferPdfLineAlignment(line: TextItem[], pageWidth: number): "lef
   return "left";
 }
 
-function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number, pageWidth: number, marginLeftTwips: number) {
+function makeParagraph(
+  line: TextItem[],
+  pageIndex: number,
+  lineIndex: number,
+  pageWidth: number,
+  marginLeftTwips: number,
+  styles: PdfTextStyles,
+) {
   const text = line.reduce((result, item, index) => {
     const value = item.str ?? "";
     if (!value) return result;
@@ -246,10 +261,17 @@ function makeParagraph(line: TextItem[], pageIndex: number, lineIndex: number, p
     if (index > 0 && needsSpaceBetweenTextItems(visibleItems[index - 1], item)) {
       runs.push(new TextRun({ text: " " }));
     }
+    const pdfStyle = item.fontName ? styles[item.fontName] : undefined;
+    const family = pdfStyle?.fontFamily?.trim();
+    const usableFamily = family && !/^(serif|sans-serif|monospace|cursive|fantasy)$/i.test(family)
+      ? family
+      : undefined;
+    const weight = pdfStyle?.fontWeight;
     runs.push(new TextRun({
       text: item.str ?? "",
-      bold: /bold|black|demi/i.test(item.fontName ?? ""),
-      italics: /italic|oblique/i.test(item.fontName ?? ""),
+      ...(usableFamily ? { font: usableFamily } : {}),
+      bold: (typeof weight === "number" && weight >= 600) || /bold|black|demi/i.test(item.fontName ?? ""),
+      italics: pdfStyle?.italic === true || /italic|oblique/i.test(item.fontName ?? ""),
       size: Math.max(18, Math.min(48, Math.round(itemSize * 2))),
     }));
     return runs;
@@ -402,6 +424,10 @@ export class PdfToWordProcessor {
 
         const content = await page.getTextContent();
         const items = content.items as TextItem[];
+        // PDF.js exposes resolved font metadata separately from text items.
+        // Resource keys such as "g_d0_f1" are not font names; use the style
+        // table to preserve real font families and emphasis in the DOCX.
+        const textStyles = (content.styles ?? {}) as PdfTextStyles;
         const textLength = items.reduce((total, item) => total + (item.str?.trim().length ?? 0), 0);
         const lines = groupTextIntoLines(items);
         const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -508,7 +534,7 @@ export class PdfToWordProcessor {
         // loss and reordering. Until vector-grid/table-structure evidence is
         // available, preserve every extracted line as editable paragraph text.
         orderedLines.forEach((line, index) => {
-          const paragraph = makeParagraph(line, 0, index, viewport.width, pageMargins.left);
+          const paragraph = makeParagraph(line, 0, index, viewport.width, pageMargins.left, textStyles);
           if (paragraph) pageChildren.push(paragraph);
         });
 

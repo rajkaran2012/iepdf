@@ -126,9 +126,19 @@ export function detectTwoColumnLayout(lines: TextItem[][], pageWidth: number) {
     .map((line) => line[0]?.transform?.[5]).filter((y): y is number => typeof y === "number" && Number.isFinite(y));
   const rightYs = lines.filter((line) => (line[0]?.transform?.[4] ?? -Infinity) >= splitX)
     .map((line) => line[0]?.transform?.[5]).filter((y): y is number => typeof y === "number" && Number.isFinite(y));
-  if (leftYs.length < 3 || rightYs.length < 3) return null;
+  if (leftYs.length < 6 || rightYs.length < 6) return null;
   const span = (ys: number[]) => Math.max(...ys) - Math.min(...ys);
-  if (Math.min(span(leftYs), span(rightYs)) < Math.max(36, pageWidth * 0.06)) return null;
+  const leftSpan = span(leftYs);
+  const rightSpan = span(rightYs);
+  const minimumVerticalSpan = Math.max(90, pageWidth * 0.18);
+  if (Math.min(leftSpan, rightSpan) < minimumVerticalSpan) return null;
+
+  // A genuine two-column page has sustained text in both columns over a
+  // shared vertical region. A footer, right-aligned signature, or isolated
+  // heading can create a large horizontal gap but cannot satisfy this test.
+  const overlap = Math.min(Math.max(...leftYs), Math.max(...rightYs)) -
+    Math.max(Math.min(...leftYs), Math.min(...rightYs));
+  if (overlap < Math.max(72, pageWidth * 0.14)) return null;
 
   return { columnCount: 2 as const, splitX };
 }

@@ -15,24 +15,10 @@ from routers.compress import router as compress_router
 from routers.accounts import router as accounts_router
 from routers.word_to_pdf import router as word_to_pdf_router
 
-# ==========================================
-# CREATE FASTAPI APP
-# ==========================================
-
 app = FastAPI()
-
-# ==========================================
-# CREATE REQUIRED FOLDERS
-# ==========================================
-
 ensure_directories()
 
-# ==========================================
-# CORS
-
 app.add_middleware(OriginVerificationMiddleware)
-# ==========================================
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -44,16 +30,13 @@ app.add_middleware(
         "https://iepdf.com",
         "https://www.iepdf.com",
         "https://iepdf-web-git-feat-pdf-word-converters-rajkaran-7531s-projects.vercel.app",
+        "https://iepdf-web-git-fix-pdf-to-word-la-d68544-rajkaran-7531s-projects.vercel.app",
         "http://localhost:3000",
     ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# ==========================================
-# ROUTERS
-# ==========================================
 
 app.include_router(merge_router)
 app.include_router(split_router)
@@ -62,10 +45,6 @@ app.include_router(jpg_to_pdf_router)
 app.include_router(compress_router)
 app.include_router(accounts_router)
 app.include_router(word_to_pdf_router)
-
-# ==========================================
-# HEALTH CHECKS
-# ==========================================
 
 @app.get("/health/database")
 def database_health():
@@ -78,12 +57,7 @@ def database_health():
             status_code=503,
             detail="Database is temporarily unavailable.",
         ) from None
-
     return {"status": "healthy", "database": "connected"}
-
-# ==========================================
-# ROOT
-# ==========================================
 
 @app.get("/")
 def home():

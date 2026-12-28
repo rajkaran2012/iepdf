@@ -108,7 +108,7 @@ export function detectTwoColumnLayout(lines: TextItem[][], pageWidth: number) {
       .filter((block): block is { x: number; y: number } =>
         typeof block.x === "number" && Number.isFinite(block.x) &&
         typeof block.y === "number" && Number.isFinite(block.y) &&
-        block.x >= pageWidth * 0.15 && block.x <= pageWidth * 0.85,
+        block.x >= pageWidth * 0.04 && block.x <= pageWidth * 0.85,
       ),
   ).sort((a, b) => a.x - b.x);
 

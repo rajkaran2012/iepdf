@@ -36,6 +36,7 @@ def verify_turnstile_token(token: str) -> None:
         "www.iepdf.com",
         "localhost",
         "127.0.0.1",
+        "iepdf-web-git-fix-pdf-to-word-la-d68544-rajkaran-7531s-projects.vercel.app",
     }
     allowed_hostnames.update(
         hostname.strip().lower()

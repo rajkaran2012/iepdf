@@ -515,6 +515,92 @@ describe("mixed scanned page OCR detection", () => {
 });
 
 
+describe("OCR warning accuracy", () => {
+  it("does not report a page as unreadable when selectable text exists but supplementary OCR finds no words", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({
+        items: [{ str: "Title", transform: [1, 0, 0, 18, 40, 740], fontName: "Arial-Bold", width: 35 }],
+      })),
+      render: vi.fn(() => ({ promise: Promise.resolve() })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [1] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+    const worker = {
+      recognize: vi.fn(async () => ({ data: { text: "", words: [] } })),
+      terminate: vi.fn(async () => undefined),
+    };
+    vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => ({
+        width: 0,
+        height: 0,
+        getContext: vi.fn(() => ({})),
+      })),
+    });
+
+    try {
+      const result = await new PdfToWordProcessor().convert(
+        new File(["%PDF-1.7 fixture"], "cover-with-logo.pdf"),
+      );
+      const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
+      const xml = new TextDecoder().decode(entries["word/document.xml"]);
+
+      expect(xml).toContain("Title");
+      expect(result.warnings).not.toContain("Page 1 did not contain recognizable text.");
+      expect(result.ocrPages).toEqual([]);
+      expect(worker.terminate).toHaveBeenCalledOnce();
+      expect(pdf.destroy).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reports a page as unreadable when it has no selectable text and OCR finds no words", async () => {
+    const page = {
+      getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+      getTextContent: vi.fn(async () => ({ items: [] })),
+      render: vi.fn(() => ({ promise: Promise.resolve() })),
+      getOperatorList: vi.fn(async () => ({ fnArray: [] })),
+    };
+    const pdf = {
+      numPages: 1,
+      getPage: vi.fn(async () => page),
+      destroy: vi.fn(async () => undefined),
+    };
+    vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve(pdf) } as never);
+    const worker = {
+      recognize: vi.fn(async () => ({ data: { text: "", words: [] } })),
+      terminate: vi.fn(async () => undefined),
+    };
+    vi.mocked(createWorker).mockResolvedValueOnce(worker as never);
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => ({
+        width: 0,
+        height: 0,
+        getContext: vi.fn(() => ({})),
+      })),
+    });
+
+    try {
+      const result = await new PdfToWordProcessor().convert(
+        new File(["%PDF-1.7 fixture"], "blank-scan.pdf"),
+      );
+
+      expect(result.warnings).toContain("Page 1 did not contain recognizable text.");
+      expect(worker.terminate).toHaveBeenCalledOnce();
+      expect(pdf.destroy).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("PDF and OCR cleanup failure handling", () => {
   it("destroys the PDF even if OCR worker termination rejects", async () => {
     const page = {

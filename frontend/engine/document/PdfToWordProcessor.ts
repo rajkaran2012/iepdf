@@ -1,5 +1,4 @@
-import { Document, HeadingLevel, ImageRun, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from "docx";
-import { detectSimpleTextTable } from "./PdfTableLayout";
+import { Document, HeadingLevel, ImageRun, Packer, Paragraph, TextRun } from "docx";
 import { encodePdfImageAsPng, extractPageImageResources } from "./PdfImageExtraction";
 import { groupOcrWordsIntoLines, type OcrWordBox } from "./PdfOcrLayout";
 
@@ -88,36 +87,50 @@ export function splitLineAtColumnGaps(line: TextItem[], pageWidth: number) {
  */
 export function detectTwoColumnLayout(lines: TextItem[][], pageWidth: number) {
   if (!Number.isFinite(pageWidth) || pageWidth <= 0) return null;
-  // Include every positioned fragment, not just the first fragment on each
-  // baseline. Two-column PDFs commonly place left and right text on the same
-  // baseline, so a line-level first-item scan hides the right-column starts.
-  const starts = lines
-    .flatMap((line) => line
-      .filter((item) => Boolean(item.str?.trim()))
-      .map((item) => item.transform?.[4]))
-    .filter((x): x is number => typeof x === "number" && Number.isFinite(x))
-    .sort((a, b) => a - b);
-  if (starts.length < 4) return null;
 
-  const minimumGutter = Math.max(48, pageWidth * 0.12);
-  let bestGap = 0;
-  let bestIndex = -1;
-  for (let index = 1; index < starts.length; index += 1) {
-    const gap = starts[index] - starts[index - 1];
-    if (gap > bestGap) {
-      bestGap = gap;
-      bestIndex = index;
+  // Use line geometry rather than individual word starts. A genuine
+  // two-column page must have substantial text blocks on both sides and
+  // overlapping vertical coverage; indented lists and table-like rows are
+  // not sufficient evidence.
+  const positioned = lines.map((line) => {
+    const items = line.filter((item) =>
+      Boolean(item.str?.trim()) &&
+      Number.isFinite(item.transform?.[4]) &&
+      Number.isFinite(item.transform?.[5]),
+    );
+    if (!items.length) return null;
+    const xs = items.map((item) => item.transform?.[4] as number);
+    const ys = items.map((item) => item.transform?.[5] as number);
+    return { minX: Math.min(...xs), maxX: Math.max(...xs), y: ys[0] };
+  }).filter((line): line is { minX: number; maxX: number; y: number } => line !== null);
+
+  if (positioned.length < 6) return null;
+  const candidates = positioned.flatMap((line) => [line.minX, line.maxX])
+    .filter((x) => x >= pageWidth * 0.18 && x <= pageWidth * 0.82)
+    .sort((a, b) => a - b);
+  let splitX = 0;
+  let largestGap = 0;
+  for (let i = 1; i < candidates.length; i += 1) {
+    const gap = candidates[i] - candidates[i - 1];
+    if (gap > largestGap) {
+      largestGap = gap;
+      splitX = (candidates[i] + candidates[i - 1]) / 2;
     }
   }
-  if (bestIndex < 0 || bestGap < minimumGutter) return null;
-  const splitX = (starts[bestIndex - 1] + starts[bestIndex]) / 2;
-  const leftLineCount = lines.filter((line) =>
-    line.some((item) => (item.transform?.[4] ?? Number.POSITIVE_INFINITY) < splitX),
-  ).length;
-  const rightLineCount = lines.filter((line) =>
-    line.some((item) => (item.transform?.[4] ?? Number.NEGATIVE_INFINITY) >= splitX),
-  ).length;
-  if (leftLineCount < 2 || rightLineCount < 2) return null;
+  if (largestGap < Math.max(96, pageWidth * 0.18)) return null;
+
+  const left = positioned.filter((line) => line.minX < splitX);
+  const right = positioned.filter((line) => line.maxX >= splitX);
+  if (left.length < 3 || right.length < 3) return null;
+
+  const leftMinY = Math.min(...left.map((line) => line.y));
+  const leftMaxY = Math.max(...left.map((line) => line.y));
+  const rightMinY = Math.min(...right.map((line) => line.y));
+  const rightMaxY = Math.max(...right.map((line) => line.y));
+  const overlap = Math.max(0, Math.min(leftMaxY, rightMaxY) - Math.max(leftMinY, rightMinY));
+  const shorterSpan = Math.min(leftMaxY - leftMinY, rightMaxY - rightMinY);
+  if (shorterSpan <= 0 || overlap / shorterSpan < 0.5) return null;
+
   return { columnCount: 2 as const, splitX };
 }
 
@@ -244,7 +257,7 @@ type PdfWordSection = {
     };
     column?: { count: number; space: number };
   };
-  children: (Paragraph | Table)[];
+  children: Paragraph[];
 };
 
 export function buildPdfWordDocument(title: string, sections: PdfWordSection[]) {
@@ -294,7 +307,7 @@ export class PdfToWordProcessor {
       for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
         const page = await pdf.getPage(pageNumber);
         const viewport = page.getViewport({ scale: 1 });
-        const pageChildren: (Paragraph | Table)[] = [];
+        const pageChildren: Paragraph[] = [];
         options.onProgress?.({
           phase: "reading",
           completed: pageNumber - 1,
@@ -401,52 +414,11 @@ export class PdfToWordProcessor {
               (b[0]?.transform?.[5] ?? 0) - (a[0]?.transform?.[5] ?? 0),
             );
 
-        const positionedFragments = pageLines.flatMap((line) =>
-          line
-            .filter((item) => Boolean(item.str?.trim()) && Number.isFinite(item.transform?.[4]) && Number.isFinite(item.transform?.[5]))
-            .map((item) => ({
-              text: item.str ?? "",
-              x: item.transform?.[4] ?? 0,
-              y: item.transform?.[5] ?? 0,
-              width: Math.max(0, item.width ?? 0),
-            })),
-        );
-        // Two-column prose has repeated x positions too, but must remain column flow.
-        const detectedTable = columnLayout ? null : detectSimpleTextTable(positionedFragments, viewport.width);
-        let tableInserted = false;
-        const tableCellTexts = new Set(
-          detectedTable?.rows.flat().map((cell) => cell.replace(/\\s+/g, "").toLocaleLowerCase()).filter(Boolean) ?? [],
-        );
-
+        // Text alignment alone cannot prove that a PDF contains a table.
+        // Treating repeated paragraph indents as table cells caused content
+        // loss and reordering. Until vector-grid/table-structure evidence is
+        // available, preserve every extracted line as editable paragraph text.
         orderedLines.forEach((line, index) => {
-          const fragments = line.map((item) => (item.str ?? "").trim()).filter(Boolean);
-          const lineIsTableContent = Boolean(detectedTable) &&
-            fragments.length > 0 &&
-            fragments.every((fragment) => {
-              const normalized = fragment.replace(/\\s+/g, "").toLocaleLowerCase();
-              return [...tableCellTexts].some((cell) => cell === normalized || cell.includes(normalized) || normalized.includes(cell));
-            });
-
-          if (lineIsTableContent && detectedTable) {
-            if (!tableInserted) {
-              const rows = detectedTable.rows.map((row) =>
-                new TableRow({
-                  children: row.map((cell) =>
-                    new TableCell({
-                      children: [new Paragraph({ children: [new TextRun({ text: cell })] })],
-                    }),
-                  ),
-                }),
-              );
-              pageChildren.push(new Table({
-                width: { size: 100, type: WidthType.PERCENTAGE },
-                rows,
-              }));
-              tableInserted = true;
-            }
-            return;
-          }
-
           const paragraph = makeParagraph(line, 0, index);
           if (paragraph) pageChildren.push(paragraph);
         });

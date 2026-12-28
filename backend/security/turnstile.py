@@ -36,13 +36,19 @@ def verify_turnstile_token(token: str) -> None:
         "www.iepdf.com",
         "localhost",
         "127.0.0.1",
+        "iepdf-web-git-fix-pdf-to-word-la-d68544-rajkaran-7531s-projects.vercel.app",
     }
+    allowed_hostnames.update(
+        hostname.strip().lower()
+        for hostname in os.environ.get("TURNSTILE_ALLOWED_HOSTNAMES", "").split(",")
+        if hostname.strip()
+    )
 
     if (
         not isinstance(result, dict)
         or result.get("success") is not True
         or result.get("action") != "anonymous_issue"
-        or result.get("hostname") not in allowed_hostnames
+        or (result.get("hostname") or "").strip().lower() not in allowed_hostnames
     ):
         raise HTTPException(
             status_code=403,

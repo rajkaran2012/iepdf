@@ -24,7 +24,7 @@ export default function Home() {
             id="tools-heading"
             className="mt-2 text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl"
           >
-            Choose your PDF tool
+            Choose your document tool
           </h2>
           <p className="mt-3 text-base leading-7 text-slate-600 sm:text-lg">
             Select a task and follow the simple steps to process your files.

@@ -70,6 +70,8 @@ export default function AccountPlanPanel() {
     ["Compress PDF", plan.tools.compress],
     ["PDF to JPG", plan.tools["pdf-to-jpg"]],
     ["JPG to PDF", plan.tools["jpg-to-pdf"]],
+    ["PDF to Word", plan.tools["pdf-to-word"]],
+    ["Word to PDF", plan.tools["word-to-pdf"]],
   ] as const;
 
   const paidBenefits = [

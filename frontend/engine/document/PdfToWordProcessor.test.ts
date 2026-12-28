@@ -19,7 +19,7 @@ vi.mock("./PdfImageExtraction", () => ({
 
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
-import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
+import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, inferPdfPageMargins, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -128,6 +128,29 @@ describe("PDF page-level column layout detection", () => {
     ];
     expect(detectTwoColumnLayout(lines, 0)).toBeNull();
     expect(detectTwoColumnLayout(lines, Number.NaN)).toBeNull();
+  });
+});
+
+describe("PDF page margin reconstruction", () => {
+  it("infers narrow source margins instead of imposing a fixed 36pt inset", () => {
+    const margins = inferPdfPageMargins([
+      { str: "Left body", transform: [1, 0, 0, 12, 14, 700], width: 120 },
+      { str: "Right body", transform: [1, 0, 0, 12, 440, 700], width: 140 },
+      { str: "Footer", transform: [1, 0, 0, 10, 24, 30], width: 560 },
+    ], 612);
+
+    expect(margins.left).toBe(280);
+    expect(margins.right).toBe(240);
+    expect(margins.top).toBe(280);
+    expect(margins.bottom).toBe(280);
+  });
+
+  it("uses safe defaults when page geometry or text bounds are unavailable", () => {
+    expect(inferPdfPageMargins([], 612)).toEqual({
+      top: 360, right: 360, bottom: 360, left: 360,
+    });
+    expect(inferPdfPageMargins([{ str: "x", transform: [1, 0, 0, 12, 10, 10] }], 0))
+      .toEqual({ top: 360, right: 360, bottom: 360, left: 360 });
   });
 });
 

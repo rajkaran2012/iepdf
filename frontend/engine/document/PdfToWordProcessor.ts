@@ -314,12 +314,16 @@ function makeParagraph(
   });
   const alignment = inferPdfLineAlignment(line, pageWidth);
   const lineIndentTwips = inferPdfLineIndentTwips(line, pageWidth, marginLeftTwips);
+  const isListItem = /^(?:[•◦▪‣⁃*-]|\(?\d{1,3}[.)]|\(?[a-zA-Z][.)])\s+/.test(text);
+  const listHangingTwips = isListItem ? Math.min(360, Math.max(180, Math.round(fontSize * 20))) : 0;
   return new Paragraph({
     heading,
     alignment: alignment === "center" ? AlignmentType.CENTER : alignment === "right" ? AlignmentType.RIGHT : AlignmentType.LEFT,
     // Centered/right-aligned blocks are positioned by Word's alignment model;
     // applying their PDF x-coordinate as a left indent would push them off-page.
-    indent: { left: lineIndentTwips },
+    indent: isListItem
+      ? { left: lineIndentTwips + listHangingTwips, hanging: listHangingTwips }
+      : { left: lineIndentTwips },
     spacing: { before: spacingBeforeTwips, after: 0 },
     children,
     ...(pageIndex > 0 && lineIndex === 0 ? { pageBreakBefore: true } : {}),

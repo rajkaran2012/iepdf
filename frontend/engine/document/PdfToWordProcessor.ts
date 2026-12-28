@@ -228,6 +228,13 @@ export function needsSpaceBetweenTextItems(previous: TextItem, current: TextItem
  * indentation. Clamp extreme coordinates so malformed PDF geometry cannot
  * push editable text outside the page.
  */
+export function inferPdfListHangingIndentTwips(text: string, fontSize: number) {
+  const isListItem = /^(?:[•◦▪‣⁃*-]|\(?\d{1,3}[.)]|\(?[a-zA-Z][.)])\s+/.test(text.trim());
+  return isListItem
+    ? Math.min(360, Math.max(180, Math.round(Math.max(1, fontSize) * 20)))
+    : 0;
+}
+
 export function inferPdfLineIndentTwips(line: TextItem[], pageWidth: number, marginLeftTwips: number) {
   if (!line.length || !Number.isFinite(pageWidth) || pageWidth <= 0) return 0;
   const alignment = inferPdfLineAlignment(line, pageWidth);
@@ -314,8 +321,8 @@ function makeParagraph(
   });
   const alignment = inferPdfLineAlignment(line, pageWidth);
   const lineIndentTwips = inferPdfLineIndentTwips(line, pageWidth, marginLeftTwips);
-  const isListItem = /^(?:[•◦▪‣⁃*-]|\(?\d{1,3}[.)]|\(?[a-zA-Z][.)])\s+/.test(text);
-  const listHangingTwips = isListItem ? Math.min(360, Math.max(180, Math.round(fontSize * 20))) : 0;
+  const listHangingTwips = inferPdfListHangingIndentTwips(text, fontSize);
+  const isListItem = listHangingTwips > 0;
   return new Paragraph({
     heading,
     alignment: alignment === "center" ? AlignmentType.CENTER : alignment === "right" ? AlignmentType.RIGHT : AlignmentType.LEFT,

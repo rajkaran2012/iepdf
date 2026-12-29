@@ -210,9 +210,26 @@ export function detectTwoColumnLayout(lines: TextItem[][], pageWidth: number) {
   const distinctPairedRows = new Set(pairedBaselines.map((block) => Math.round(block.y / 2.5)));
   if (distinctPairedRows.size < 3) return null;
 
-  const leftMedian = leftBlocks[Math.floor(leftBlocks.length / 2)].x;
-  const rightMedian = rightBlocks[Math.floor(rightBlocks.length / 2)].x;
-  if (leftMedian >= pageWidth * 0.35 || rightMedian <= pageWidth * 0.45) return null;
+  const median = (values: number[]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+  };
+  const leftXs = leftBlocks.map((block) => block.x);
+  const rightXs = rightBlocks.map((block) => block.x);
+  const leftMedian = median(leftXs);
+  const rightMedian = median(rightXs);
+  const medianDeviation = (values: number[], center: number) =>
+    median(values.map((value) => Math.abs(value - center)));
+  // Real columns have a stable text start on each side. Fragments from a
+  // single full-width line can create a large x-gap, but their right-hand
+  // fragment starts vary with sentence length and are not a column boundary.
+  const stableStartTolerance = Math.max(18, pageWidth * 0.035);
+  if (
+    leftMedian >= pageWidth * 0.35 ||
+    rightMedian <= pageWidth * 0.45 ||
+    medianDeviation(leftXs, leftMedian) > stableStartTolerance ||
+    medianDeviation(rightXs, rightMedian) > stableStartTolerance
+  ) return null;
 
   const leftYs = leftBlocks.map((block) => block.y);
   const rightYs = rightBlocks.map((block) => block.y);

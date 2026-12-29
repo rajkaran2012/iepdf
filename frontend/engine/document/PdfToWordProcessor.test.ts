@@ -19,7 +19,7 @@ vi.mock("./PdfImageExtraction", () => ({
 
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
-import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, inferParagraphSpacingBeforeTwips, inferPdfLineIndentTwips, inferPdfListHangingIndentTwips, inferPdfLineAlignment, inferPdfPageMargins, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
+import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, groupLinesIntoParagraphs, inferParagraphSpacingBeforeTwips, inferPdfLineIndentTwips, inferPdfListHangingIndentTwips, inferPdfLineAlignment, inferPdfPageMargins, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -47,6 +47,41 @@ describe("groupTextIntoLines", () => {
 });
 
 
+
+describe("PDF semantic paragraph grouping", () => {
+  const line = (text: string, x: number, y: number, size = 11, fontName = "Arial") => [
+    { str: text, transform: [1, 0, 0, size, x, y], fontName, width: text.length * size * 0.5 },
+  ];
+
+  it("joins adjacent body lines with matching geometry and typography", () => {
+    const groups = groupLinesIntoParagraphs([
+      line("This is the first line", 40, 700),
+      line("and this continues the same paragraph.", 40, 687),
+      line("A separate paragraph starts here.", 40, 650),
+    ], 612);
+    expect(groups.map((group) => group.length)).toEqual([2, 1]);
+  });
+
+  it("keeps headings, list items, and changed typography separate", () => {
+    const groups = groupLinesIntoParagraphs([
+      line("Heading", 40, 740, 18, "Arial-Bold"),
+      line("Body line one", 40, 700),
+      line("Body line two", 40, 687),
+      line("• List item", 40, 660),
+      line("Another heading", 40, 620, 16, "Arial-Bold"),
+    ], 612);
+    expect(groups.map((group) => group.length)).toEqual([1, 2, 1, 1]);
+  });
+
+  it("keeps lines separate when indentation or vertical spacing changes", () => {
+    const groups = groupLinesIntoParagraphs([
+      line("First body line", 40, 700),
+      line("Indented next paragraph", 70, 687),
+      line("Large vertical gap", 40, 640),
+    ], 612);
+    expect(groups.map((group) => group.length)).toEqual([1, 1, 1]);
+  });
+});
 
 describe("PDF column gap detection", () => {
   it("splits text fragments into columns when the horizontal gutter is wide", () => {

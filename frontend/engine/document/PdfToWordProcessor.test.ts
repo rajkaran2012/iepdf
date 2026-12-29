@@ -390,10 +390,9 @@ describe("selectable PDF text conversion", () => {
 
     expect(xml).toContain("Invoice");
     expect(xml).toContain("Number 1042");
-    expect(xml).toMatch(/<w:framePr[^>]*w:hAnchor="page"/);
-    expect(xml).toMatch(/<w:framePr[^>]*w:vAnchor="page"/);
-    const frameWidth = Number(xml.match(/<w:framePr\\b[^>]*\\bw:w="(\\d+)"/)?.[1] ?? 0);
-    expect(frameWidth).toBeGreaterThan(10000);
+    expect(xml).not.toContain("<w:framePr");
+    expect(xml).toContain("<w:p");
+    expect(xml).toContain("<w:r");
     expect(result.ocrPages).toEqual([]);
     expect(createWorker).not.toHaveBeenCalled();
     expect(pdf.destroy).toHaveBeenCalledTimes(1);

@@ -258,7 +258,7 @@ describe("PDF vertical paragraph spacing reconstruction", () => {
 
   it("caps extreme gaps to avoid oversized blank regions", () => {
     expect(inferParagraphSpacingBeforeTwips([line("First", 700)], [line("Second", 100)]))
-      .toBe(2880);
+      .toBe(720);
   });
 });
 
@@ -392,6 +392,8 @@ describe("selectable PDF text conversion", () => {
     expect(xml).toContain("Number 1042");
     expect(xml).toMatch(/<w:framePr[^>]*w:hAnchor="page"/);
     expect(xml).toMatch(/<w:framePr[^>]*w:vAnchor="page"/);
+    const frameWidth = Number(xml.match(/<w:framePr\\b[^>]*\\bw:w="(\\d+)"/)?.[1] ?? 0);
+    expect(frameWidth).toBeGreaterThan(10000);
     expect(result.ocrPages).toEqual([]);
     expect(createWorker).not.toHaveBeenCalled();
     expect(pdf.destroy).toHaveBeenCalledTimes(1);

@@ -1,4 +1,4 @@
-import { AlignmentType, Document, FrameAnchorType, FrameWrap, HeadingLevel, ImageRun, Packer, Paragraph, TextRun } from "docx";
+import { Document, FrameAnchorType, FrameWrap, HeadingLevel, ImageRun, Packer, Paragraph, TextRun } from "docx";
 import { encodePdfImageAsPng, extractPageImageResources } from "./PdfImageExtraction";
 import { groupOcrWordsIntoLines, type OcrWordBox } from "./PdfOcrLayout";
 
@@ -316,9 +316,6 @@ function makeParagraph(
     return runs;
   });
   const xPoints = Math.max(0, Math.min(pageWidth, Math.min(...line.map((item) => item.transform?.[4] ?? 0))));
-  const rightPoints = Math.max(xPoints + fontSize, ...line.map((item) =>
-    (item.transform?.[4] ?? xPoints) + Math.max(0, item.width ?? 0),
-  ));
   const baseline = line[0]?.transform?.[5] ?? pageHeight - fontSize;
   // PDF text transforms locate the baseline. A page-anchored Word frame starts
   // slightly above that baseline to include ascenders and descenders.

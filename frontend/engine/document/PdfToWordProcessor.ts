@@ -724,6 +724,7 @@ export class PdfToWordProcessor {
           if (paragraph) pageChildren.push(paragraph);
         });
 
+        const imageChildren: Paragraph[] = [];
         for (const resource of imageResources) {
           // Inline image groups are cropped atlas draws. Their crop rectangles
           // must be reconstructed before they can be safely embedded.
@@ -773,7 +774,7 @@ export class PdfToWordProcessor {
               const widthPx = Math.max(1, Math.round(widthPoints * 96 / 72));
               const heightPx = Math.max(1, Math.round(heightPoints * 96 / 72));
 
-              pageChildren.push(new Paragraph({
+              imageChildren.push(new Paragraph({
                 children: [new ImageRun({
                   data: encoded.data,
                   type: "png",
@@ -796,6 +797,11 @@ export class PdfToWordProcessor {
             warnings.push(`Page ${pageNumber} contains an image that could not be embedded and was skipped.`);
           }
         }
+
+        // Anchor page-relative images before flowing text. If image anchors are
+        // appended after text, Word may place the anchor paragraph on an overflow
+        // page, which moves the page logo onto a separate otherwise-empty page.
+        pageChildren.unshift(...imageChildren);
 
         if (pageChildren.length > 0) {
           sections.push({

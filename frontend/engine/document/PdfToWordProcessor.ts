@@ -249,7 +249,7 @@ export function inferParagraphSpacingBeforeTwips(previous: TextItem[], current: 
   const expectedLineHeight = Math.max(previousSize, currentSize, 1) * 1.2;
   const baselineDistance = Math.abs((previousY as number) - (currentY as number));
   const extraGapPoints = Math.max(0, baselineDistance - expectedLineHeight);
-  return Math.min(2880, Math.round(extraGapPoints * 20));
+  return Math.min(720, Math.round(extraGapPoints * 20));
 }
 
 /**
@@ -322,7 +322,12 @@ function makeParagraph(
   // PDF text transforms locate the baseline. A page-anchored Word frame starts
   // slightly above that baseline to include ascenders and descenders.
   const topPoints = Math.max(0, Math.min(pageHeight - fontSize, pageHeight - baseline - fontSize * 0.9));
-  const frameWidth = Math.max(fontSize * 1.5, Math.min(pageWidth - xPoints, rightPoints - xPoints));
+  // A PDF text item's measured width is not a safe Word frame width:
+  // font substitution and Word's line metrics can make the same text wrap,
+  // overflow the short frame, and collide with the next page-anchored line.
+  // Give each source line the full remaining printable width so it stays on
+  // one line while retaining its original page-relative x/y position.
+  const frameWidth = Math.max(fontSize * 1.5, pageWidth - xPoints);
   const frameHeight = Math.max(fontSize * 1.35, fontSize + 2);
   return new Paragraph({
     heading,

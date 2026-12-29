@@ -1,4 +1,4 @@
-import { AlignmentType, Document, HeadingLevel, ImageRun, Packer, Paragraph, TextRun } from "docx";
+import { AlignmentType, Document, FrameAnchorType, FrameWrap, HeadingLevel, ImageRun, Packer, Paragraph, TextRun } from "docx";
 import { encodePdfImageAsPng, extractPageImageResources } from "./PdfImageExtraction";
 import { groupOcrWordsIntoLines, type OcrWordBox } from "./PdfOcrLayout";
 
@@ -277,6 +277,7 @@ function makeParagraph(
   pageIndex: number,
   lineIndex: number,
   pageWidth: number,
+  pageHeight: number,
   marginLeftTwips: number,
   styles: PdfTextStyles,
   spacingBeforeTwips = 0,
@@ -313,19 +314,34 @@ function makeParagraph(
     }));
     return runs;
   });
-  const alignment = inferPdfLineAlignment(line, pageWidth);
-  const lineIndentTwips = inferPdfLineIndentTwips(line, pageWidth, marginLeftTwips);
-  const listHangingTwips = inferPdfListHangingIndentTwips(text, fontSize);
-  const isListItem = listHangingTwips > 0;
+  const xPoints = Math.max(0, Math.min(pageWidth, Math.min(...line.map((item) => item.transform?.[4] ?? 0))));
+  const rightPoints = Math.max(xPoints + fontSize, ...line.map((item) =>
+    (item.transform?.[4] ?? xPoints) + Math.max(0, item.width ?? 0),
+  ));
+  const baseline = line[0]?.transform?.[5] ?? pageHeight - fontSize;
+  // PDF text transforms locate the baseline. A page-anchored Word frame starts
+  // slightly above that baseline to include ascenders and descenders.
+  const topPoints = Math.max(0, Math.min(pageHeight - fontSize, pageHeight - baseline - fontSize * 0.9));
+  const frameWidth = Math.max(fontSize * 1.5, Math.min(pageWidth - xPoints, rightPoints - xPoints));
+  const frameHeight = Math.max(fontSize * 1.35, fontSize + 2);
   return new Paragraph({
     heading,
-    alignment: alignment === "center" ? AlignmentType.CENTER : alignment === "right" ? AlignmentType.RIGHT : AlignmentType.LEFT,
-    // Centered/right-aligned blocks are positioned by Word's alignment model;
-    // applying their PDF x-coordinate as a left indent would push them off-page.
-    indent: isListItem
-      ? { left: lineIndentTwips + listHangingTwips, hanging: listHangingTwips }
-      : { left: lineIndentTwips },
     spacing: { before: spacingBeforeTwips, after: 0 },
+    frame: {
+      type: "absolute",
+      position: {
+        x: Math.round(xPoints * 20),
+        y: Math.round(topPoints * 20),
+      },
+      width: Math.round(frameWidth * 20),
+      height: Math.round(frameHeight * 20),
+      anchor: {
+        horizontal: FrameAnchorType.PAGE,
+        vertical: FrameAnchorType.PAGE,
+      },
+      wrap: FrameWrap.NONE,
+      anchorLock: true,
+    },
     children,
     ...(pageIndex > 0 && lineIndex === 0 ? { pageBreakBefore: true } : {}),
   });
@@ -583,7 +599,7 @@ export class PdfToWordProcessor {
             ? inferParagraphSpacingBeforeTwips(orderedLines[index - 1], line)
             : 0;
           const paragraph = makeParagraph(
-            line, 0, index, viewport.width, pageMargins.left, textStyles, spacingBefore,
+            line, 0, index, viewport.width, viewport.height, pageMargins.left, textStyles, spacingBefore,
           );
           if (paragraph) pageChildren.push(paragraph);
         });
@@ -671,7 +687,7 @@ export class PdfToWordProcessor {
                 },
                 margin: pageMargins,
               },
-              ...(columnLayout ? { column: { count: 2, space: 720 } } : {}),
+              // Source text is page-anchored, so Word's flowing column engine is not used.
             },
             children: pageChildren,
           });

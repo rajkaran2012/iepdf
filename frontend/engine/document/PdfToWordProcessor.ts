@@ -198,6 +198,18 @@ export function detectTwoColumnLayout(lines: TextItem[][], pageWidth: number) {
 
   const leftBlocks = blocks.slice(0, splitIndex);
   const rightBlocks = blocks.slice(splitIndex);
+
+  // A single-column page can contain indented clauses, a right-aligned date,
+  // or footer fragments that create two apparent x-coordinate clusters.
+  // Require repeated same-baseline evidence on both sides before treating
+  // those clusters as real columns. Prefer a flowing document over falsely
+  // anchoring every line in a single-column page.
+  const pairedBaselines = leftBlocks.filter((left) =>
+    rightBlocks.some((right) => Math.abs(left.y - right.y) <= 2.5),
+  );
+  const distinctPairedRows = new Set(pairedBaselines.map((block) => Math.round(block.y / 2.5)));
+  if (distinctPairedRows.size < 3) return null;
+
   const leftMedian = leftBlocks[Math.floor(leftBlocks.length / 2)].x;
   const rightMedian = rightBlocks[Math.floor(rightBlocks.length / 2)].x;
   if (leftMedian >= pageWidth * 0.35 || rightMedian <= pageWidth * 0.45) return null;

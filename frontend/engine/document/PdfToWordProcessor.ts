@@ -370,6 +370,27 @@ export function inferPdfLineAlignment(line: TextItem[], pageWidth: number): "lef
   return "left";
 }
 
+/**
+ * Estimate a safe minimum height for an absolutely positioned Word paragraph.
+ * A frame sized to one source font line clips whenever Word wraps the text.
+ * Estimate wraps from measured PDF fragment widths and retain one line for
+ * each original source line, with a small safety allowance for Word metrics.
+ */
+export function estimatePdfTextFrameHeightPoints(
+  lines: TextItem[][],
+  frameWidthPoints: number,
+  fontSizePoints: number,
+) {
+  const safeFontSize = Number.isFinite(fontSizePoints) && fontSizePoints > 0 ? fontSizePoints : 11;
+  const safeWidth = Number.isFinite(frameWidthPoints) && frameWidthPoints > 0 ? frameWidthPoints : safeFontSize * 1.5;
+  const lineHeight = safeFontSize * 1.35;
+  const estimatedLines = lines.reduce((total, line) => {
+    const textWidth = line.reduce((sum, item) => sum + Math.max(0, item.width ?? 0), 0);
+    return total + Math.max(1, Math.ceil((textWidth * 1.12) / safeWidth));
+  }, 0);
+  return Math.max(lineHeight, estimatedLines * lineHeight + safeFontSize * 0.35);
+}
+
 function makeParagraph(
   lines: TextItem[][],
   pageIndex: number,
@@ -423,7 +444,7 @@ function makeParagraph(
   const baseline = line[0]?.transform?.[5] ?? pageHeight - fontSize;
   const topPoints = Math.max(0, Math.min(pageHeight - fontSize, pageHeight - baseline - fontSize * 0.9));
   const frameWidth = Math.max(fontSize * 1.5, pageWidth - xPoints);
-  const frameHeight = Math.max(fontSize * 1.35, fontSize + 2);
+  const frameHeight = estimatePdfTextFrameHeightPoints(lines, frameWidth, fontSize);
   return new Paragraph({
     heading,
     spacing: { before: spacingBeforeTwips, after: 0 },

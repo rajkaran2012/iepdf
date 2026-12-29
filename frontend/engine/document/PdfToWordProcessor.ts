@@ -62,6 +62,50 @@ export function groupTextIntoLines(items: TextItem[]) {
     .map(([, line]) => line.sort((a, b) => (a.transform?.[4] ?? 0) - (b.transform?.[4] ?? 0)));
 }
 
+/**
+ * Groups adjacent source lines into editable Word paragraphs. The heuristics
+ * intentionally avoid headings, list items, aligned blocks, and layout changes.
+ */
+export function groupLinesIntoParagraphs(lines: TextItem[][], pageWidth: number) {
+  const groups: TextItem[][][] = [];
+  const textOf = (line: TextItem[]) => line.map((item) => item.str ?? "").join(" ").trim();
+  const sizeOf = (line: TextItem[]) => {
+    const sizes = line.map((item) => Math.abs(item.transform?.[3] ?? 11)).filter(Number.isFinite);
+    return sizes.length ? Math.max(...sizes) : 11;
+  };
+  const xOf = (line: TextItem[]) => Math.min(...line.map((item) => item.transform?.[4] ?? 0));
+  const standalone = (line: TextItem[]) =>
+    sizeOf(line) >= 14 ||
+    line.some((item) => /bold|black|demi/i.test(item.fontName ?? "")) ||
+    /^(?:[•◦▪‣⁃*-]|\(?\d{1,3}[.)]|\(?[a-zA-Z][.)])\s+/.test(textOf(line)) ||
+    inferPdfLineAlignment(line, pageWidth) !== "left";
+
+  for (const line of lines) {
+    if (!line.length) continue;
+    const previousGroup = groups[groups.length - 1];
+    const previous = previousGroup?.[previousGroup.length - 1];
+    let join = Boolean(previous) && !standalone(line) && !standalone(previous);
+    if (join && previous) {
+      const previousSize = sizeOf(previous);
+      const currentSize = sizeOf(line);
+      const previousY = previous[0]?.transform?.[5];
+      const currentY = line[0]?.transform?.[5];
+      const gap = Math.abs((previousY ?? 0) - (currentY ?? 0));
+      const size = Math.max(previousSize, currentSize, 1);
+      const previousFonts = [...new Set(previous.map((item) => item.fontName ?? ""))].sort().join("|");
+      const currentFonts = [...new Set(line.map((item) => item.fontName ?? ""))].sort().join("|");
+      join = Number.isFinite(previousY) && Number.isFinite(currentY) &&
+        Math.abs(previousSize - currentSize) <= 1.5 &&
+        Math.abs(xOf(previous) - xOf(line)) <= Math.max(12, size * 1.25) &&
+        gap >= size * 0.75 && gap <= size * 1.8 &&
+        previousFonts === currentFonts;
+    }
+    if (join && previousGroup) previousGroup.push(line);
+    else groups.push([line]);
+  }
+  return groups;
+}
+
 export function splitLineAtColumnGaps(line: TextItem[], pageWidth: number) {
   const ordered = [...line].sort((a, b) => (a.transform?.[4] ?? 0) - (b.transform?.[4] ?? 0));
   if (ordered.length < 2 || !Number.isFinite(pageWidth) || pageWidth <= 0) return [ordered];
@@ -273,7 +317,7 @@ export function inferPdfLineAlignment(line: TextItem[], pageWidth: number): "lef
 }
 
 function makeParagraph(
-  line: TextItem[],
+  lines: TextItem[][],
   pageIndex: number,
   lineIndex: number,
   pageWidth: number,
@@ -283,48 +327,47 @@ function makeParagraph(
   spacingBeforeTwips = 0,
   usePositionedFrame = false,
 ) {
-  const text = line.reduce((result, item, index) => {
+  const line = lines[0] ?? [];
+  const lineTexts = lines.map((sourceLine) => sourceLine.reduce((result, item, index) => {
     const value = item.str ?? "";
     if (!value) return result;
     if (index === 0 || !result) return value;
-    return result + (needsSpaceBetweenTextItems(line[index - 1], item) ? " " : "") + value;
-  }, "").replace(/\s+/g, " ").trim();
+    return result + (needsSpaceBetweenTextItems(sourceLine[index - 1], item) ? " " : "") + value;
+  }, "").replace(/\\s+/g, " ").trim()).filter(Boolean);
+  const text = lineTexts.join(" ").trim();
   if (!text) return null;
-  const sizes = line.map((item) => Math.abs(item.transform?.[3] ?? 11)).filter(Number.isFinite);
+  const allItems = lines.flat();
+  const sizes = allItems.map((item) => Math.abs(item.transform?.[3] ?? 11)).filter(Number.isFinite);
   const fontSize = sizes.length ? Math.max(...sizes) : 11;
   const heading = fontSize >= 18 ? HeadingLevel.HEADING_1 : fontSize >= 14 ? HeadingLevel.HEADING_2 : undefined;
-  const visibleItems = line.filter((item) => Boolean(item.str));
-  const children = visibleItems.flatMap((item, index) => {
-    const itemSize = Math.abs(item.transform?.[3] ?? fontSize);
-    const runs: TextRun[] = [];
-    if (index > 0 && needsSpaceBetweenTextItems(visibleItems[index - 1], item)) {
-      runs.push(new TextRun({ text: " " }));
-    }
-    const pdfStyle = item.fontName ? styles[item.fontName] : undefined;
-    const family = pdfStyle?.fontFamily?.trim();
-    const usableFamily = family && !/^(serif|sans-serif|monospace|cursive|fantasy)$/i.test(family)
-      ? family
-      : undefined;
-    const weight = pdfStyle?.fontWeight;
-    runs.push(new TextRun({
-      text: item.str ?? "",
-      ...(usableFamily ? { font: usableFamily } : {}),
-      bold: (typeof weight === "number" && weight >= 600) || /bold|black|demi/i.test(item.fontName ?? ""),
-      italics: pdfStyle?.italic === true || /italic|oblique/i.test(item.fontName ?? ""),
-      size: Math.max(18, Math.min(48, Math.round(itemSize * 2))),
-    }));
-    return runs;
+  const children = lines.flatMap((sourceLine, sourceLineIndex) => {
+    const visibleItems = sourceLine.filter((item) => Boolean(item.str));
+    return visibleItems.flatMap((item, index) => {
+      const itemSize = Math.abs(item.transform?.[3] ?? fontSize);
+      const runs: TextRun[] = [];
+      if ((sourceLineIndex > 0 && index === 0) ||
+          (index > 0 && needsSpaceBetweenTextItems(visibleItems[index - 1], item))) {
+        runs.push(new TextRun({ text: " " }));
+      }
+      const pdfStyle = item.fontName ? styles[item.fontName] : undefined;
+      const family = pdfStyle?.fontFamily?.trim();
+      const usableFamily = family && !/^(serif|sans-serif|monospace|cursive|fantasy)$/i.test(family)
+        ? family
+        : undefined;
+      const weight = pdfStyle?.fontWeight;
+      runs.push(new TextRun({
+        text: item.str ?? "",
+        ...(usableFamily ? { font: usableFamily } : {}),
+        bold: (typeof weight === "number" && weight >= 600) || /bold|black|demi/i.test(item.fontName ?? ""),
+        italics: pdfStyle?.italic === true || /italic|oblique/i.test(item.fontName ?? ""),
+        size: Math.max(18, Math.min(48, Math.round(itemSize * 2))),
+      }));
+      return runs;
+    });
   });
   const xPoints = Math.max(0, Math.min(pageWidth, Math.min(...line.map((item) => item.transform?.[4] ?? 0))));
   const baseline = line[0]?.transform?.[5] ?? pageHeight - fontSize;
-  // PDF text transforms locate the baseline. A page-anchored Word frame starts
-  // slightly above that baseline to include ascenders and descenders.
   const topPoints = Math.max(0, Math.min(pageHeight - fontSize, pageHeight - baseline - fontSize * 0.9));
-  // A PDF text item's measured width is not a safe Word frame width:
-  // font substitution and Word's line metrics can make the same text wrap,
-  // overflow the short frame, and collide with the next page-anchored line.
-  // Give each source line the full remaining printable width so it stays on
-  // one line while retaining its original page-relative x/y position.
   const frameWidth = Math.max(fontSize * 1.5, pageWidth - xPoints);
   const frameHeight = Math.max(fontSize * 1.35, fontSize + 2);
   return new Paragraph({
@@ -333,16 +376,10 @@ function makeParagraph(
     ...(usePositionedFrame ? {
       frame: {
         type: "absolute" as const,
-        position: {
-          x: Math.round(xPoints * 20),
-          y: Math.round(topPoints * 20),
-        },
+        position: { x: Math.round(xPoints * 20), y: Math.round(topPoints * 20) },
         width: Math.round(frameWidth * 20),
         height: Math.round(frameHeight * 20),
-        anchor: {
-          horizontal: FrameAnchorType.PAGE,
-          vertical: FrameAnchorType.PAGE,
-        },
+        anchor: { horizontal: FrameAnchorType.PAGE, vertical: FrameAnchorType.PAGE },
         wrap: FrameWrap.NONE,
         anchorLock: true,
       },
@@ -595,16 +632,18 @@ export class PdfToWordProcessor {
               (b[0]?.transform?.[5] ?? 0) - (a[0]?.transform?.[5] ?? 0),
             );
 
-        // Text alignment alone cannot prove that a PDF contains a table.
-        // Treating repeated paragraph indents as table cells caused content
-        // loss and reordering. Until vector-grid/table-structure evidence is
-        // available, preserve every extracted line as editable paragraph text.
-        orderedLines.forEach((line, index) => {
-          const spacingBefore = index > 0
-            ? inferParagraphSpacingBeforeTwips(orderedLines[index - 1], line)
+        // Group only conservative single-column body lines. Keep two-column
+        // lines independently anchored so their page-relative geometry survives.
+        const paragraphGroups = columnLayout
+          ? orderedLines.map((line) => [line])
+          : groupLinesIntoParagraphs(orderedLines, viewport.width);
+        paragraphGroups.forEach((group, index) => {
+          const previousGroup = paragraphGroups[index - 1];
+          const spacingBefore = previousGroup
+            ? inferParagraphSpacingBeforeTwips(previousGroup[previousGroup.length - 1], group[0])
             : 0;
           const paragraph = makeParagraph(
-            line, 0, index, viewport.width, viewport.height, pageMargins.left, textStyles, spacingBefore,
+            group, 0, index, viewport.width, viewport.height, pageMargins.left, textStyles, spacingBefore,
             columnLayout !== null,
           );
           if (paragraph) pageChildren.push(paragraph);

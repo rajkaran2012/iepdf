@@ -281,6 +281,7 @@ function makeParagraph(
   marginLeftTwips: number,
   styles: PdfTextStyles,
   spacingBeforeTwips = 0,
+  usePositionedFrame = false,
 ) {
   const text = line.reduce((result, item, index) => {
     const value = item.str ?? "";
@@ -332,21 +333,23 @@ function makeParagraph(
   return new Paragraph({
     heading,
     spacing: { before: spacingBeforeTwips, after: 0 },
-    frame: {
-      type: "absolute",
-      position: {
-        x: Math.round(xPoints * 20),
-        y: Math.round(topPoints * 20),
+    ...(usePositionedFrame ? {
+      frame: {
+        type: "absolute" as const,
+        position: {
+          x: Math.round(xPoints * 20),
+          y: Math.round(topPoints * 20),
+        },
+        width: Math.round(frameWidth * 20),
+        height: Math.round(frameHeight * 20),
+        anchor: {
+          horizontal: FrameAnchorType.PAGE,
+          vertical: FrameAnchorType.PAGE,
+        },
+        wrap: FrameWrap.NONE,
+        anchorLock: true,
       },
-      width: Math.round(frameWidth * 20),
-      height: Math.round(frameHeight * 20),
-      anchor: {
-        horizontal: FrameAnchorType.PAGE,
-        vertical: FrameAnchorType.PAGE,
-      },
-      wrap: FrameWrap.NONE,
-      anchorLock: true,
-    },
+    } : {}),
     children,
     ...(pageIndex > 0 && lineIndex === 0 ? { pageBreakBefore: true } : {}),
   });
@@ -605,6 +608,7 @@ export class PdfToWordProcessor {
             : 0;
           const paragraph = makeParagraph(
             line, 0, index, viewport.width, viewport.height, pageMargins.left, textStyles, spacingBefore,
+            columnLayout !== null,
           );
           if (paragraph) pageChildren.push(paragraph);
         });

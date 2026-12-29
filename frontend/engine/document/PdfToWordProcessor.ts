@@ -49,17 +49,42 @@ export function pdfPointsToDocxTwips(points: number) {
 }
 
 export function groupTextIntoLines(items: TextItem[]) {
-  const lines = new Map<number, TextItem[]>();
-  for (const item of items) {
-    if (!item.str?.trim() || !item.transform) continue;
-    const y = Math.round(item.transform[5] / 2) * 2;
-    const line = lines.get(y) ?? [];
-    line.push(item);
-    lines.set(y, line);
+  // PDF text baselines are fractional. Rounding to a 2pt grid can merge
+  // adjacent lines whose baselines are close, producing overlapping DOCX text.
+  // Cluster only items within a sub-point baseline tolerance instead.
+  const baselineTolerance = 0.75;
+  const lines: Array<{ baseline: number; items: TextItem[] }> = [];
+  const positioned = items
+    .filter((item) => item.str?.trim() && item.transform && Number.isFinite(item.transform[5]))
+    .sort((a, b) => (b.transform?.[5] ?? 0) - (a.transform?.[5] ?? 0));
+
+  for (const item of positioned) {
+    const baseline = item.transform?.[5] ?? 0;
+    let closest: (typeof lines)[number] | undefined;
+    let closestDistance = Number.POSITIVE_INFINITY;
+    for (const candidate of lines) {
+      const distance = Math.abs(candidate.baseline - baseline);
+      if (distance <= baselineTolerance && distance < closestDistance) {
+        closest = candidate;
+        closestDistance = distance;
+      }
+    }
+    if (closest) {
+      closest.items.push(item);
+      closest.baseline = closest.items.reduce(
+        (sum, current) => sum + (current.transform?.[5] ?? closest.baseline),
+        0,
+      ) / closest.items.length;
+    } else {
+      lines.push({ baseline, items: [item] });
+    }
   }
-  return [...lines.entries()]
-    .sort(([a], [b]) => b - a)
-    .map(([, line]) => line.sort((a, b) => (a.transform?.[4] ?? 0) - (b.transform?.[4] ?? 0)));
+
+  return lines
+    .sort((a, b) => b.baseline - a.baseline)
+    .map(({ items: line }) =>
+      line.sort((a, b) => (a.transform?.[4] ?? 0) - (b.transform?.[4] ?? 0)),
+    );
 }
 
 /**

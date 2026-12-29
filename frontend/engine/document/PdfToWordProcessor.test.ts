@@ -19,7 +19,7 @@ vi.mock("./PdfImageExtraction", () => ({
 
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
-import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, groupLinesIntoParagraphs, inferParagraphSpacingBeforeTwips, inferPdfLineIndentTwips, inferPdfListHangingIndentTwips, inferPdfLineAlignment, inferPdfPageMargins, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
+import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, groupLinesIntoParagraphs, inferParagraphSpacingBeforeTwips, inferPdfLineIndentTwips, inferPdfListHangingIndentTwips, inferPdfLineAlignment, inferPdfPageMargins, estimatePdfTextFrameHeightPoints, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -353,6 +353,31 @@ describe("PDF page dimension conversion", () => {
     expect(pdfPointsToDocxTwips(0)).toBe(12240);
     expect(pdfPointsToDocxTwips(10)).toBe(1440);
     expect(pdfPointsToDocxTwips(5000)).toBe(31680);
+  });
+});
+
+describe("PDF positioned text frame sizing", () => {
+  it("allocates additional height when source text needs multiple wrapped lines", () => {
+    const short = [[
+      { str: "Short", transform: [1, 0, 0, 11, 40, 700], width: 25 },
+    ]];
+    const long = [[
+      { str: "A long sentence that must wrap inside a narrow positioned frame", transform: [1, 0, 0, 11, 40, 700], width: 300 },
+    ]];
+
+    const shortHeight = estimatePdfTextFrameHeightPoints(short, 400, 11);
+    const longHeight = estimatePdfTextFrameHeightPoints(long, 100, 11);
+    expect(longHeight).toBeGreaterThan(shortHeight);
+    expect(longHeight).toBeGreaterThanOrEqual(11 * 1.35 * 3);
+  });
+
+  it("reserves vertical space for each original source line in a grouped paragraph", () => {
+    const lines = [
+      [{ str: "First line", transform: [1, 0, 0, 11, 40, 700], width: 70 }],
+      [{ str: "Second line", transform: [1, 0, 0, 11, 40, 687], width: 80 }],
+      [{ str: "Third line", transform: [1, 0, 0, 11, 40, 674], width: 75 }],
+    ];
+    expect(estimatePdfTextFrameHeightPoints(lines, 400, 11)).toBeGreaterThanOrEqual(3 * 11 * 1.35);
   });
 });
 

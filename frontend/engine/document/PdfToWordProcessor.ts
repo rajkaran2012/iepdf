@@ -112,7 +112,7 @@ export function groupLinesIntoParagraphs(
       const family = resolved?.fontFamily?.trim().toLocaleLowerCase();
       const weight = resolved?.fontWeight ?? (/bold|black|demi/i.test(item.fontName ?? "") ? 700 : 400);
       const italic = resolved?.italic ?? /italic|oblique/i.test(item.fontName ?? "");
-      return [family || (resolved ? "unknown" : item.fontName ?? ""), weight, italic ? "italic" : "normal"].join(":");
+      return [family || item.fontName || "", weight, italic ? "italic" : "normal"].join(":");
     });
     return [...new Set(signatures)].sort().join("|");
   };

@@ -543,7 +543,9 @@ describe("two-column PDF-to-Word conversion", () => {
     const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
     const xml = new TextDecoder().decode(entries["word/document.xml"]);
 
-    expect((xml.match(/<w:framePr\b/g) ?? []).length).toBeGreaterThanOrEqual(6);
+    const framedParagraphs = (xml.match(/<w:p\b[\s\S]*?<w:framePr\b[\s\S]*?<\/w:p>/g) ?? []);
+    expect(framedParagraphs.length).toBeGreaterThanOrEqual(6);
+    expect(framedParagraphs.every((paragraph) => !paragraph.includes("<w:ind"))).toBe(true);
     const orderedText = [
       "Left one", "Left two", "Left three",
       "Right one", "Right two", "Right three",

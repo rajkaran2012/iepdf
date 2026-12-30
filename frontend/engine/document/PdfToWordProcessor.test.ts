@@ -88,9 +88,9 @@ describe("PDF semantic paragraph grouping", () => {
 
   it("joins wrapped continuation lines with a hanging indent when the previous line reaches the text edge", () => {
     const groups = groupLinesIntoParagraphs([
-      [{ str: "Numbered clause begins and wraps at the right text edge", transform: [1, 0, 0, 11, 40, 700], width: 500 }],
-      [{ str: "the continuation line is indented", transform: [1, 0, 0, 11, 58, 687], width: 250 }],
-      [{ str: "A new indented clause starts here", transform: [1, 0, 0, 11, 40, 660], width: 180 }],
+      [{ str: "Numbered clause begins and wraps at the right text edge", transform: [1, 0, 0, 11, 108, 700], width: 412 }],
+      [{ str: "the continuation line is indented", transform: [1, 0, 0, 11, 126, 687], width: 395 }],
+      [{ str: "A new indented clause starts here", transform: [1, 0, 0, 11, 108, 660], width: 180 }],
     ], 595);
     expect(groups.map((group) => group.length)).toEqual([2, 1]);
   });

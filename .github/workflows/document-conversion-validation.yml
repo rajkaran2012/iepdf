@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/pdf-word-converters
+      - release/pdf-word-converters-integration
   pull_request:
     branches:
       - main

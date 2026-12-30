@@ -124,7 +124,7 @@ export function groupLinesIntoParagraphs(
   const standalone = (line: TextItem[]) =>
     sizeOf(line) >= 14 ||
     isBold(line) ||
-    /^(?:[•◦▪‣⁃*-]|\\(?\\d{1,3}[.)]|\\(?[a-zA-Z][.)])\\s+/.test(textOf(line)) ||
+    /^(?:[•◦▪‣⁃*-]|\(?\d{1,3}[.)]|\(?[a-zA-Z][.)])\s+/.test(textOf(line)) ||
     inferPdfLineAlignment(line, pageWidth) !== "left";
 
   for (const line of lines) {
@@ -427,7 +427,7 @@ function makeParagraph(
     if (!value) return result;
     if (index === 0 || !result) return value;
     return result + (needsSpaceBetweenTextItems(sourceLine[index - 1], item) ? " " : "") + value;
-  }, "").replace(/\\s+/g, " ").trim()).filter(Boolean);
+  }, "").replace(/\s+/g, " ").trim()).filter(Boolean);
   const text = lineTexts.join(" ").trim();
   if (!text) return null;
   const allItems = lines.flat();
@@ -679,12 +679,12 @@ export class PdfToWordProcessor {
             const scale = 1.6;
             const existingLines = new Set(
               lines.map((line) =>
-                line.map((item) => item.str ?? "").join("").replace(/\\s+/g, "").toLocaleLowerCase(),
+                line.map((item) => item.str ?? "").join("").replace(/\s+/g, "").toLocaleLowerCase(),
               ),
             );
             ocrLines = recognized
               .filter((line) => {
-                const comparable = line.text.replace(/\\s+/g, "").toLocaleLowerCase();
+                const comparable = line.text.replace(/\s+/g, "").toLocaleLowerCase();
                 return comparable.length > 0 && !existingLines.has(comparable);
               })
               .map((line) => [{

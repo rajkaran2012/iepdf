@@ -372,6 +372,30 @@ export function inferPdfLineIndentTwips(line: TextItem[], pageWidth: number, mar
   return Math.max(0, Math.min(Math.round(pageWidth * 10), rawIndent));
 }
 
+export function inferPdfParagraphIndentTwips(
+  lines: TextItem[][],
+  pageWidth: number,
+  marginLeftTwips: number,
+) {
+  if (!lines.length || !Number.isFinite(pageWidth) || pageWidth <= 0) {
+    return { left: 0, hanging: 0 };
+  }
+  const lineStart = (line: TextItem[]) => line.length
+    ? Math.min(...line.map((item) => item.transform?.[4] ?? Number.POSITIVE_INFINITY))
+    : Number.NaN;
+  const firstX = lineStart(lines[0]);
+  if (!Number.isFinite(firstX)) return { left: 0, hanging: 0 };
+  const continuationStarts = lines.slice(1).map(lineStart).filter(Number.isFinite);
+  const sorted = [...continuationStarts].sort((a, b) => a - b);
+  const continuationX = sorted.length ? sorted[Math.floor(sorted.length / 2)] : firstX;
+  const hangingPoints = continuationX - firstX;
+  const left = Math.max(0, Math.min(Math.round(pageWidth * 10), Math.round(continuationX * 20) - marginLeftTwips));
+  const hanging = hangingPoints >= 3 && hangingPoints <= 36
+    ? Math.max(0, Math.min(720, Math.round(hangingPoints * 20)))
+    : 0;
+  return { left: hanging ? left : Math.max(0, Math.min(Math.round(pageWidth * 10), Math.round(firstX * 20) - marginLeftTwips)), hanging };
+}
+
 export function inferParagraphSpacingBeforeTwips(previous: TextItem[], current: TextItem[]) {
   const previousY = previous[0]?.transform?.[5];
   const currentY = current[0]?.transform?.[5];
@@ -480,8 +504,12 @@ function makeParagraph(
   const topPoints = Math.max(0, Math.min(pageHeight - fontSize, pageHeight - baseline - fontSize * 0.9));
   const frameWidth = Math.max(fontSize * 1.5, pageWidth - xPoints);
   const frameHeight = estimatePdfTextFrameHeightPoints(lines, frameWidth, fontSize);
+  const paragraphIndent = inferPdfParagraphIndentTwips(lines, pageWidth, marginLeftTwips);
   return new Paragraph({
     heading,
+    indent: paragraphIndent.left > 0 || paragraphIndent.hanging > 0
+      ? { left: paragraphIndent.left, ...(paragraphIndent.hanging > 0 ? { hanging: paragraphIndent.hanging } : {}) }
+      : undefined,
     spacing: { before: spacingBeforeTwips, after: 0 },
     ...(usePositionedFrame ? {
       frame: {

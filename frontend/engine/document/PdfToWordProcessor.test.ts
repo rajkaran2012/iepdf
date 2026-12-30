@@ -62,6 +62,19 @@ describe("PDF semantic paragraph grouping", () => {
     expect(groups.map((group) => group.length)).toEqual([2, 1]);
   });
 
+  it("groups equivalent PDF font resources using resolved font styles", () => {
+    const groups = groupLinesIntoParagraphs([
+      line("The first source line continues", 40, 700, 11, "g_d0_f1"),
+      line("on the next line with another resource key.", 40, 687, 11, "g_d0_f2"),
+      line("A bold heading remains separate.", 40, 660, 11, "g_d0_f3"),
+    ], 612, {
+      g_d0_f1: { fontFamily: "Arial", fontWeight: 400 },
+      g_d0_f2: { fontFamily: "Arial", fontWeight: 400 },
+      g_d0_f3: { fontFamily: "Arial", fontWeight: 700 },
+    });
+    expect(groups.map((group) => group.length)).toEqual([2, 1]);
+  });
+
   it("keeps headings, list items, and changed typography separate", () => {
     const groups = groupLinesIntoParagraphs([
       line("Heading", 40, 740, 18, "Arial-Bold"),

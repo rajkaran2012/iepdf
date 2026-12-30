@@ -399,7 +399,7 @@ export function inferPdfLineAlignment(line: TextItem[], pageWidth: number): "lef
   const center = (firstX as number) + lineWidth / 2;
   // Body text commonly spans most of the printable width; alignment should
   // not be inferred from its midpoint or right edge alone.
-  if (lineWidth > pageWidth * 0.72) return "left";
+  if (lineWidth > pageWidth * 0.65) return "left";
   if (Math.abs(center - pageWidth / 2) <= pageWidth * 0.035) return "center";
   if (Math.abs(right - pageWidth) <= pageWidth * 0.05) return "right";
   return "left";

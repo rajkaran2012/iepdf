@@ -19,7 +19,7 @@ vi.mock("./PdfImageExtraction", () => ({
 
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
-import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, groupLinesIntoParagraphs, inferParagraphSpacingBeforeTwips, inferPdfLineIndentTwips, inferPdfListHangingIndentTwips, inferPdfLineAlignment, inferPdfPageMargins, estimatePdfTextFrameHeightPoints, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
+import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, groupLinesIntoParagraphs, inferParagraphSpacingBeforeTwips, inferPdfLineIndentTwips, inferPdfParagraphIndentTwips, inferPdfListHangingIndentTwips, inferPdfLineAlignment, inferPdfPageMargins, estimatePdfTextFrameHeightPoints, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -94,6 +94,22 @@ describe("PDF semantic paragraph grouping", () => {
     ], 595);
     expect(groups.map((group) => group.length)).toEqual([2, 1]);
   });
+  it("reconstructs the MCX clause first-line and hanging continuation indents", () => {
+    const lines = [
+      [{ str: "Clause first line", transform: [1, 0, 0, 11, 108, 700], width: 180 }],
+      [{ str: "Indented continuation", transform: [1, 0, 0, 11, 126, 687], width: 160 }],
+    ];
+    expect(inferPdfParagraphIndentTwips(lines, 595, 1440)).toEqual({ left: 1080, hanging: 360 });
+  });
+
+  it("preserves a normal paragraph start without inventing a hanging indent", () => {
+    const lines = [
+      [{ str: "First line", transform: [1, 0, 0, 11, 108, 700], width: 80 }],
+      [{ str: "Continuation", transform: [1, 0, 0, 11, 108, 687], width: 90 }],
+    ];
+    expect(inferPdfParagraphIndentTwips(lines, 595, 1440)).toEqual({ left: 720, hanging: 0 });
+  });
+
   it("keeps headings, list items, and changed typography separate", () => {
     const groups = groupLinesIntoParagraphs([
       line("Heading", 40, 740, 18, "Arial-Bold"),

@@ -205,6 +205,12 @@ describe("PDF line alignment inference", () => {
     ], 595)).toBe("left");
   });
 
+  it("keeps the MCX circular 69-percent-width clause line left-aligned", () => {
+    expect(inferPdfLineAlignment([
+      { str: "Numbered clause begins and wraps at the right text edge", transform: [1, 0, 0, 11, 108, 700], width: 412 },
+    ], 595)).toBe("left");
+  });
+
   it("recognizes a short centred heading", () => {
     expect(inferPdfLineAlignment([
       { str: "Guidelines on Clubbing of Open Positions", transform: [1, 0, 0, 12, 190, 700], width: 215 },

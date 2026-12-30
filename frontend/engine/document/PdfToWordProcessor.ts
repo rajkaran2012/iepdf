@@ -504,7 +504,11 @@ function makeParagraph(
   const topPoints = Math.max(0, Math.min(pageHeight - fontSize, pageHeight - baseline - fontSize * 0.9));
   const frameWidth = Math.max(fontSize * 1.5, pageWidth - xPoints);
   const frameHeight = estimatePdfTextFrameHeightPoints(lines, frameWidth, fontSize);
-  const paragraphIndent = inferPdfParagraphIndentTwips(lines, pageWidth, marginLeftTwips);
+  // Positioned paragraphs already encode their source x-coordinate in the frame.
+  // Applying a second paragraph indent would shift the text twice inside the frame.
+  const paragraphIndent = usePositionedFrame
+    ? { left: 0, hanging: 0 }
+    : inferPdfParagraphIndentTwips(lines, pageWidth, marginLeftTwips);
   return new Paragraph({
     heading,
     indent: paragraphIndent.left > 0 || paragraphIndent.hanging > 0

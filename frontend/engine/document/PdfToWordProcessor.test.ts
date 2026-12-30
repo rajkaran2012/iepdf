@@ -75,6 +75,17 @@ describe("PDF semantic paragraph grouping", () => {
     expect(groups.map((group) => group.length)).toEqual([2, 1]);
   });
 
+  it("does not merge distinct font resources when family metadata is missing", () => {
+    const groups = groupLinesIntoParagraphs([
+      line("First line uses an unresolved family", 40, 700, 11, "g_d0_f1"),
+      line("Second line uses another unresolved family", 40, 687, 11, "g_d0_f2"),
+    ], 612, {
+      g_d0_f1: { fontWeight: 400 },
+      g_d0_f2: { fontWeight: 400 },
+    });
+    expect(groups.map((group) => group.length)).toEqual([1, 1]);
+  });
+
   it("keeps headings, list items, and changed typography separate", () => {
     const groups = groupLinesIntoParagraphs([
       line("Heading", 40, 740, 18, "Arial-Bold"),

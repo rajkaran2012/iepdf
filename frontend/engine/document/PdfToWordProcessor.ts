@@ -91,7 +91,11 @@ export function groupTextIntoLines(items: TextItem[]) {
  * Groups adjacent source lines into editable Word paragraphs. The heuristics
  * intentionally avoid headings, list items, aligned blocks, and layout changes.
  */
-export function groupLinesIntoParagraphs(lines: TextItem[][], pageWidth: number) {
+export function groupLinesIntoParagraphs(
+  lines: TextItem[][],
+  pageWidth: number,
+  styles: PdfTextStyles = {},
+) {
   const groups: TextItem[][][] = [];
   const textOf = (line: TextItem[]) => line.map((item) => item.str ?? "").join(" ").trim();
   const sizeOf = (line: TextItem[]) => {
@@ -99,9 +103,36 @@ export function groupLinesIntoParagraphs(lines: TextItem[][], pageWidth: number)
     return sizes.length ? Math.max(...sizes) : 11;
   };
   const xOf = (line: TextItem[]) => Math.min(...line.map((item) => item.transform?.[4] ?? 0));
+  const rightEdge = Math.max(0, ...lines.flatMap((line) => line.map((item) =>
+    (item.transform?.[4] ?? 0) + Math.max(0, item.width ?? 0),
+  )));
+  const reachesRightEdge = (line: TextItem[], size: number) => {
+    const lineRight = Math.max(...line.map((item) =>
+      (item.transform?.[4] ?? 0) + Math.max(0, item.width ?? 0),
+    ));
+    return rightEdge > 0 && lineRight >= rightEdge - Math.max(8, size * 0.75);
+  };
+  // PDF.js fontName values are page-local resource IDs, not stable font
+  // identities. Compare resolved font metadata so equivalent Arial runs can
+  // continue across different resource keys without joining bold/italic text.
+  const styleOf = (line: TextItem[]) => {
+    const signatures = line.map((item) => {
+      const resolved = item.fontName ? styles[item.fontName] : undefined;
+      const family = resolved?.fontFamily?.trim().toLocaleLowerCase();
+      const weight = resolved?.fontWeight ?? (/bold|black|demi/i.test(item.fontName ?? "") ? 700 : 400);
+      const italic = resolved?.italic ?? /italic|oblique/i.test(item.fontName ?? "");
+      return [family || item.fontName || "", weight, italic ? "italic" : "normal"].join(":");
+    });
+    return [...new Set(signatures)].sort().join("|");
+  };
+  const isBold = (line: TextItem[]) => line.some((item) => {
+    const resolved = item.fontName ? styles[item.fontName] : undefined;
+    return (typeof resolved?.fontWeight === "number" && resolved.fontWeight >= 600) ||
+      /bold|black|demi/i.test(item.fontName ?? "");
+  });
   const standalone = (line: TextItem[]) =>
     sizeOf(line) >= 14 ||
-    line.some((item) => /bold|black|demi/i.test(item.fontName ?? "")) ||
+    isBold(line) ||
     /^(?:[•◦▪‣⁃*-]|\(?\d{1,3}[.)]|\(?[a-zA-Z][.)])\s+/.test(textOf(line)) ||
     inferPdfLineAlignment(line, pageWidth) !== "left";
 
@@ -117,20 +148,24 @@ export function groupLinesIntoParagraphs(lines: TextItem[][], pageWidth: number)
       const currentY = line[0]?.transform?.[5];
       const gap = Math.abs((previousY ?? 0) - (currentY ?? 0));
       const size = Math.max(previousSize, currentSize, 1);
-      const previousFonts = [...new Set(previous.map((item) => item.fontName ?? ""))].sort().join("|");
-      const currentFonts = [...new Set(line.map((item) => item.fontName ?? ""))].sort().join("|");
       join = Number.isFinite(previousY) && Number.isFinite(currentY) &&
         Math.abs(previousSize - currentSize) <= 1.5 &&
-        Math.abs(xOf(previous) - xOf(line)) <= Math.max(12, size * 1.25) &&
+        (
+          Math.abs(xOf(previous) - xOf(line)) <= Math.max(12, size * 1.25) ||
+          (
+            xOf(line) > xOf(previous) &&
+            xOf(line) - xOf(previous) <= size * 2.5 &&
+            reachesRightEdge(previous, size)
+          )
+        ) &&
         gap >= size * 0.75 && gap <= size * 1.8 &&
-        previousFonts === currentFonts;
+        styleOf(previous) === styleOf(line);
     }
     if (join && previousGroup) previousGroup.push(line);
     else groups.push([line]);
   }
   return groups;
 }
-
 export function splitLineAtColumnGaps(line: TextItem[], pageWidth: number) {
   const ordered = [...line].sort((a, b) => (a.transform?.[4] ?? 0) - (b.transform?.[4] ?? 0));
   if (ordered.length < 2 || !Number.isFinite(pageWidth) || pageWidth <= 0) return [ordered];
@@ -337,6 +372,30 @@ export function inferPdfLineIndentTwips(line: TextItem[], pageWidth: number, mar
   return Math.max(0, Math.min(Math.round(pageWidth * 10), rawIndent));
 }
 
+export function inferPdfParagraphIndentTwips(
+  lines: TextItem[][],
+  pageWidth: number,
+  marginLeftTwips: number,
+) {
+  if (!lines.length || !Number.isFinite(pageWidth) || pageWidth <= 0) {
+    return { left: 0, hanging: 0 };
+  }
+  const lineStart = (line: TextItem[]) => line.length
+    ? Math.min(...line.map((item) => item.transform?.[4] ?? Number.POSITIVE_INFINITY))
+    : Number.NaN;
+  const firstX = lineStart(lines[0]);
+  if (!Number.isFinite(firstX)) return { left: 0, hanging: 0 };
+  const continuationStarts = lines.slice(1).map(lineStart).filter(Number.isFinite);
+  const sorted = [...continuationStarts].sort((a, b) => a - b);
+  const continuationX = sorted.length ? sorted[Math.floor(sorted.length / 2)] : firstX;
+  const hangingPoints = continuationX - firstX;
+  const left = Math.max(0, Math.min(Math.round(pageWidth * 10), Math.round(continuationX * 20) - marginLeftTwips));
+  const hanging = hangingPoints >= 3 && hangingPoints <= 36
+    ? Math.max(0, Math.min(720, Math.round(hangingPoints * 20)))
+    : 0;
+  return { left: hanging ? left : Math.max(0, Math.min(Math.round(pageWidth * 10), Math.round(firstX * 20) - marginLeftTwips)), hanging };
+}
+
 export function inferParagraphSpacingBeforeTwips(previous: TextItem[], current: TextItem[]) {
   const previousY = previous[0]?.transform?.[5];
   const currentY = current[0]?.transform?.[5];
@@ -364,7 +423,7 @@ export function inferPdfLineAlignment(line: TextItem[], pageWidth: number): "lef
   const center = (firstX as number) + lineWidth / 2;
   // Body text commonly spans most of the printable width; alignment should
   // not be inferred from its midpoint or right edge alone.
-  if (lineWidth > pageWidth * 0.72) return "left";
+  if (lineWidth > pageWidth * 0.65) return "left";
   if (Math.abs(center - pageWidth / 2) <= pageWidth * 0.035) return "center";
   if (Math.abs(right - pageWidth) <= pageWidth * 0.05) return "right";
   return "left";
@@ -408,7 +467,7 @@ function makeParagraph(
     if (!value) return result;
     if (index === 0 || !result) return value;
     return result + (needsSpaceBetweenTextItems(sourceLine[index - 1], item) ? " " : "") + value;
-  }, "").replace(/\\s+/g, " ").trim()).filter(Boolean);
+  }, "").replace(/\s+/g, " ").trim()).filter(Boolean);
   const text = lineTexts.join(" ").trim();
   if (!text) return null;
   const allItems = lines.flat();
@@ -445,8 +504,16 @@ function makeParagraph(
   const topPoints = Math.max(0, Math.min(pageHeight - fontSize, pageHeight - baseline - fontSize * 0.9));
   const frameWidth = Math.max(fontSize * 1.5, pageWidth - xPoints);
   const frameHeight = estimatePdfTextFrameHeightPoints(lines, frameWidth, fontSize);
+  // Positioned paragraphs already encode their source x-coordinate in the frame.
+  // Applying a second paragraph indent would shift the text twice inside the frame.
+  const paragraphIndent = usePositionedFrame
+    ? { left: 0, hanging: 0 }
+    : inferPdfParagraphIndentTwips(lines, pageWidth, marginLeftTwips);
   return new Paragraph({
     heading,
+    indent: paragraphIndent.left > 0 || paragraphIndent.hanging > 0
+      ? { left: paragraphIndent.left, ...(paragraphIndent.hanging > 0 ? { hanging: paragraphIndent.hanging } : {}) }
+      : undefined,
     spacing: { before: spacingBeforeTwips, after: 0 },
     ...(usePositionedFrame ? {
       frame: {
@@ -660,12 +727,12 @@ export class PdfToWordProcessor {
             const scale = 1.6;
             const existingLines = new Set(
               lines.map((line) =>
-                line.map((item) => item.str ?? "").join("").replace(/\\s+/g, "").toLocaleLowerCase(),
+                line.map((item) => item.str ?? "").join("").replace(/\s+/g, "").toLocaleLowerCase(),
               ),
             );
             ocrLines = recognized
               .filter((line) => {
-                const comparable = line.text.replace(/\\s+/g, "").toLocaleLowerCase();
+                const comparable = line.text.replace(/\s+/g, "").toLocaleLowerCase();
                 return comparable.length > 0 && !existingLines.has(comparable);
               })
               .map((line) => [{
@@ -711,7 +778,7 @@ export class PdfToWordProcessor {
         // lines independently anchored so their page-relative geometry survives.
         const paragraphGroups = columnLayout
           ? orderedLines.map((line) => [line])
-          : groupLinesIntoParagraphs(orderedLines, viewport.width);
+          : groupLinesIntoParagraphs(orderedLines, viewport.width, textStyles);
         paragraphGroups.forEach((group, index) => {
           const previousGroup = paragraphGroups[index - 1];
           const spacingBefore = previousGroup

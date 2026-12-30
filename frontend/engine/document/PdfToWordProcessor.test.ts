@@ -19,7 +19,7 @@ vi.mock("./PdfImageExtraction", () => ({
 
 import { Packer, Paragraph, TextRun } from "docx";
 import { unzipSync } from "fflate";
-import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, groupLinesIntoParagraphs, inferParagraphSpacingBeforeTwips, inferPdfLineIndentTwips, inferPdfListHangingIndentTwips, inferPdfLineAlignment, inferPdfPageMargins, estimatePdfTextFrameHeightPoints, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
+import { buildPdfWordDocument, getSafeOcrCanvasDimensions, groupTextIntoLines, groupLinesIntoParagraphs, inferParagraphSpacingBeforeTwips, inferPdfLineIndentTwips, inferPdfParagraphIndentTwips, inferPdfListHangingIndentTwips, inferPdfLineAlignment, inferPdfPageMargins, estimatePdfTextFrameHeightPoints, needsSpaceBetweenTextItems, pdfPointsToDocxTwips, shouldUseOcrForPage, splitLineAtColumnGaps, detectTwoColumnLayout } from "./PdfToWordProcessor";
 
 describe("groupTextIntoLines", () => {
   it("groups fragments on the same baseline and orders them from left to right", () => {
@@ -60,6 +60,54 @@ describe("PDF semantic paragraph grouping", () => {
       line("A separate paragraph starts here.", 40, 650),
     ], 612);
     expect(groups.map((group) => group.length)).toEqual([2, 1]);
+  });
+
+  it("groups equivalent PDF font resources using resolved font styles", () => {
+    const groups = groupLinesIntoParagraphs([
+      line("The first source line continues", 40, 700, 11, "g_d0_f1"),
+      line("on the next line with another resource key.", 40, 687, 11, "g_d0_f2"),
+      line("A bold heading remains separate.", 40, 660, 11, "g_d0_f3"),
+    ], 612, {
+      g_d0_f1: { fontFamily: "Arial", fontWeight: 400 },
+      g_d0_f2: { fontFamily: "Arial", fontWeight: 400 },
+      g_d0_f3: { fontFamily: "Arial", fontWeight: 700 },
+    });
+    expect(groups.map((group) => group.length)).toEqual([2, 1]);
+  });
+
+  it("does not merge distinct font resources when family metadata is missing", () => {
+    const groups = groupLinesIntoParagraphs([
+      line("First line uses an unresolved family", 40, 700, 11, "g_d0_f1"),
+      line("Second line uses another unresolved family", 40, 687, 11, "g_d0_f2"),
+    ], 612, {
+      g_d0_f1: { fontWeight: 400 },
+      g_d0_f2: { fontWeight: 400 },
+    });
+    expect(groups.map((group) => group.length)).toEqual([1, 1]);
+  });
+
+  it("joins wrapped continuation lines with a hanging indent when the previous line reaches the text edge", () => {
+    const groups = groupLinesIntoParagraphs([
+      [{ str: "Numbered clause begins and wraps at the right text edge", transform: [1, 0, 0, 11, 108, 700], width: 412 }],
+      [{ str: "the continuation line is indented", transform: [1, 0, 0, 11, 126, 687], width: 395 }],
+      [{ str: "A new indented clause starts here", transform: [1, 0, 0, 11, 108, 660], width: 180 }],
+    ], 595);
+    expect(groups.map((group) => group.length)).toEqual([2, 1]);
+  });
+  it("reconstructs the MCX clause first-line and hanging continuation indents", () => {
+    const lines = [
+      [{ str: "Clause first line", transform: [1, 0, 0, 11, 108, 700], width: 180 }],
+      [{ str: "Indented continuation", transform: [1, 0, 0, 11, 126, 687], width: 160 }],
+    ];
+    expect(inferPdfParagraphIndentTwips(lines, 595, 1440)).toEqual({ left: 1080, hanging: 360 });
+  });
+
+  it("preserves a normal paragraph start without inventing a hanging indent", () => {
+    const lines = [
+      [{ str: "First line", transform: [1, 0, 0, 11, 108, 700], width: 80 }],
+      [{ str: "Continuation", transform: [1, 0, 0, 11, 108, 687], width: 90 }],
+    ];
+    expect(inferPdfParagraphIndentTwips(lines, 595, 1440)).toEqual({ left: 720, hanging: 0 });
   });
 
   it("keeps headings, list items, and changed typography separate", () => {
@@ -170,6 +218,12 @@ describe("PDF line alignment inference", () => {
   it("keeps wide body lines left-aligned even when their midpoint is near page centre", () => {
     expect(inferPdfLineAlignment([
       { str: "A long body line", transform: [1, 0, 0, 12, 35, 700], width: 525 },
+    ], 595)).toBe("left");
+  });
+
+  it("keeps the MCX circular 69-percent-width clause line left-aligned", () => {
+    expect(inferPdfLineAlignment([
+      { str: "Numbered clause begins and wraps at the right text edge", transform: [1, 0, 0, 11, 108, 700], width: 412 },
     ], 595)).toBe("left");
   });
 
@@ -489,7 +543,9 @@ describe("two-column PDF-to-Word conversion", () => {
     const entries = unzipSync(new Uint8Array(await result.file.arrayBuffer()));
     const xml = new TextDecoder().decode(entries["word/document.xml"]);
 
-    expect((xml.match(/<w:framePr\b/g) ?? []).length).toBeGreaterThanOrEqual(6);
+    const framedParagraphs = (xml.match(/<w:p\b[\s\S]*?<w:framePr\b[\s\S]*?<\/w:p>/g) ?? []);
+    expect(framedParagraphs.length).toBeGreaterThanOrEqual(6);
+    expect(framedParagraphs.every((paragraph) => !paragraph.includes("<w:ind"))).toBe(true);
     const orderedText = [
       "Left one", "Left two", "Left three",
       "Right one", "Right two", "Right three",

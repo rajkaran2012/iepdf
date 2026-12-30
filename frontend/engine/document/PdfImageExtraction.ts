@@ -60,9 +60,9 @@ function readMatrix(value: unknown): PdfMatrix | null {
   return value as PdfMatrix;
 }
 
-function placementFromMatrix(matrix: PdfMatrix) {
+function placementFromMatrix(matrix: PdfMatrix, imageWidth = 1, imageHeight = 1) {
   const [a, b, c, d, e, f] = matrix;
-  const corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => ({
+  const corners = [[0, 0], [imageWidth, 0], [0, imageHeight], [imageWidth, imageHeight]].map(([x, y]) => ({
     x: a * x + c * y + e,
     y: b * x + d * y + f,
   }));
@@ -230,7 +230,7 @@ export async function extractPageImageResources(
         const y = positions[position + 1];
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
         const repeatMatrix: PdfMatrix = [scaleX, 0, 0, scaleY, x, y];
-        addPlacement(resource, placementFromMatrix(multiplyPdfMatrices(ctm, repeatMatrix)));
+        addPlacement(resource, placementFromMatrix(multiplyPdfMatrices(ctm, repeatMatrix), resource.width, resource.height));
       }
       resource.source = "repeat";
       continue;

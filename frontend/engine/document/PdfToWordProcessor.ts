@@ -103,6 +103,15 @@ export function groupLinesIntoParagraphs(
     return sizes.length ? Math.max(...sizes) : 11;
   };
   const xOf = (line: TextItem[]) => Math.min(...line.map((item) => item.transform?.[4] ?? 0));
+  const rightEdge = Math.max(0, ...lines.flatMap((line) => line.map((item) =>
+    (item.transform?.[4] ?? 0) + Math.max(0, item.width ?? 0),
+  )));
+  const reachesRightEdge = (line: TextItem[], size: number) => {
+    const lineRight = Math.max(...line.map((item) =>
+      (item.transform?.[4] ?? 0) + Math.max(0, item.width ?? 0),
+    ));
+    return rightEdge > 0 && lineRight >= rightEdge - Math.max(8, size * 0.75);
+  };
   // PDF.js fontName values are page-local resource IDs, not stable font
   // identities. Compare resolved font metadata so equivalent Arial runs can
   // continue across different resource keys without joining bold/italic text.
@@ -141,7 +150,14 @@ export function groupLinesIntoParagraphs(
       const size = Math.max(previousSize, currentSize, 1);
       join = Number.isFinite(previousY) && Number.isFinite(currentY) &&
         Math.abs(previousSize - currentSize) <= 1.5 &&
-        Math.abs(xOf(previous) - xOf(line)) <= Math.max(12, size * 1.25) &&
+        (
+          Math.abs(xOf(previous) - xOf(line)) <= Math.max(12, size * 1.25) ||
+          (
+            xOf(line) > xOf(previous) &&
+            xOf(line) - xOf(previous) <= size * 2.5 &&
+            reachesRightEdge(previous, size)
+          )
+        ) &&
         gap >= size * 0.75 && gap <= size * 1.8 &&
         styleOf(previous) === styleOf(line);
     }
